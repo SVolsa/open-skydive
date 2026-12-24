@@ -1384,7 +1384,8 @@ test('ordinary PTT keeps numbered controls and never uses a pointing binding for
     commands.push(text)
   } })
   for (const phrase of ['点击编号 1', 'type click this', 'click this?', '点击这个？', '不要点击这个', 'click this, cancel',
-    'drag this there?', '¿arrastra esto hasta allí?', '把这个拖到那里？', '不要把这个拖到那里']) {
+    'drag this there?', '¿arrastra esto hasta allí?', '把这个拖到那里？', '不要把这个拖到那里',
+    'Click this?!', '点击这个？。', 'Drag this there? .', '把这个拖到那里？！']) {
     ptt.begin(1, null, null, h.controller.holdPoint(pointed, () => true))
     ptt.onTranscript(phrase, true)
     await ptt.commit(1)
