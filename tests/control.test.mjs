@@ -1766,6 +1766,17 @@ test('Control.perform blocks drag crossing or ending inside protectedRects', asy
   assert.equal(state.events.filter((e) => e[0] === 'button').length, 0)
 })
 
+test('a verified drag leaves the cursor alone while a physical button is held', async (t) => {
+  const { control, state } = harness(t)
+  state.sample.buttons = 1
+  control.observe()
+  await assert.rejects(control.perform(
+    { name: 'drag', x: 300, y: 500, x2: 700, y2: 500 },
+    { speed: 'fast' }, undefined, undefined, undefined, { async verifyDrag() {} },
+  ), /松开鼠标/)
+  assert.deepEqual(state.events.filter(([name]) => name === 'move' || name === 'button'), [])
+})
+
 test('verified drag rechecks after pointer travel and before any button press', async (t) => {
   for (const mode of ['stale', 'movement', 'ok']) {
     const { control, state } = harness(t)

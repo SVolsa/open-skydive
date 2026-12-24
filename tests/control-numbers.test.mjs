@@ -1478,6 +1478,43 @@ test('point and drag refuses ambiguous, missing, same, shifted and obstructed en
   }
 })
 
+test('a scroll after the final pointed drag check cancels the press or releases a held button', async t => {
+  for (const when of ['before press', 'after press', 'at destination']) {
+    const h = makeHarness({ observation: dragWindow(), config: { speed: 'fast' } })
+    const buttons = []
+    let cursor = destination
+    const control = new Control(
+      { screen: { getPrimaryDisplay: () => ({ id: 1, scaleFactor: 1, bounds: AREA }) } },
+      { isFocused: () => false, getBounds: () => ({ x: 100, y: 80, width: 80, height: 40 }) },
+      { scroll: () => h.controller.notifyScroll(), user() {}, overlay() {} },
+      () => ({
+        foreground: () => 42,
+        sample() {
+          // Both controls have been checked at recognition, approval and mouse-down.
+          const scrolled = when === 'before press' ? h.hitCalls.length === 6
+            : when === 'after press' ? buttons.length > 0 : cursor.x === 640
+          return { ...cursor, buttons: 0, wheelSeq: Number(scrolled) }
+        },
+        move(point) { cursor = point },
+        button(_which, down) { buttons.push(down) },
+        close() {},
+      }),
+    )
+    t.after(() => control.close())
+    h.host.perform = control.perform.bind(control)
+    const { ptt, settled } = pointRecording(h, () => false, dropSample)
+    ptt.onTranscript('drag this there', true)
+    await ptt.commit(1)
+    await flushPoint()
+    assert.equal(h.session.state.phase, 'review')
+    h.session.review(h.session.state.id, true)
+    await settled()
+    assert.deepEqual(buttons, when === 'before press' ? [] : [true, false], when)
+    assert.deepEqual(cursor, { x: when === 'at destination' ? 640 : 320, y: 256 }, when)
+    assert.match(h.session.state.text, /绑定已失效/, when)
+  }
+})
+
 test('each pointed drag endpoint must still match after approval and at press time', async () => {
   for (const id of ['source', 'target']) {
     for (const round of [2, 3]) {

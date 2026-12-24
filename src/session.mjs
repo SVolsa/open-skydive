@@ -2981,6 +2981,8 @@ export class Session {
               if (guardVoice && (dispatchEpoch !== task.voiceEpoch || this.voiceHold?.task === task))
                 throw Error('指令未确认，已暂停操作')
               if (axClick) verifyAx.assertBinding()
+              // A scroll sampled after the last hit test invalidates both drag endpoints.
+              if (verifyAx?.verifyDrag && !task.axContext?.active) throw Error('无障碍目标绑定已失效')
               assertFocus()
               task.assertTarget?.(position)
             },

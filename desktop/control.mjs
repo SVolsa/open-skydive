@@ -1016,8 +1016,11 @@ export class Control {
         this.observe()
         signal.throwIfAborted()
         this.assertDisplay(verifyAx?.verifyDrag ? initial : undefined)
+        if (verifyAx?.verifyDrag) {
+          if (!dragging && this.sample.buttons) throw Error('请先松开鼠标按键')
+          assertFocus?.()
+        }
         if (dragging) {
-          if (verifyAx?.verifyDrag) assertFocus?.()
           guard(p)
           if (verifyAx?.checkProtected?.(p)) throw Error('落点位于受保护区域，已取消点击')
         }
@@ -1029,6 +1032,7 @@ export class Control {
       await delay(direct ? 18 : 36, signal)
       this.observe()
       signal.throwIfAborted()
+      if (dragging && verifyAx?.verifyDrag) assertFocus?.()
       if (pointDistance(end, this.sample) > 3) throw Error('指针偏离目标，已停止')
     }
 
