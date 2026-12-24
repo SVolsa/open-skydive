@@ -1322,6 +1322,21 @@ test('no pointed input for ambiguous, sensitive, unnamed, missing or read-only t
   }
 })
 
+test('a clear pointer position cannot authorize an ambiguous click center', async () => {
+  const observation = makeObservation([
+    makeCandidate({ id: 'save', name: 'Save', rx: 280, ry: 240 }),
+    makeCandidate({ id: 'overlay', name: 'Close', rx: 310, ry: 248, rw: 20, rh: 16 }),
+  ])
+  // The pointer at (291, 245) only hits Save. Both controls cover (320, 256).
+  const h = makeHarness({ observation, dryRun: true })
+  const { ptt, settled } = pointRecording(h)
+  ptt.onTranscript('click this', true)
+  await ptt.commit(1)
+  await settled()
+  assert.equal(h.session.state.phase, 'error')
+  assert.ok(!h.overlayEvents.some(e => e.name === 'mark'))
+})
+
 test('a changed target after approval preview cancels the pointed click', async () => {
   let matched = true
   const h = makeHarness({ observation: saveButton(), hitTestImpl: () => ({ ok: true, matched }) })

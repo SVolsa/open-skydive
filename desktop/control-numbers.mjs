@@ -866,9 +866,11 @@ export function createControlNumberController({
       },
       async resolve(signal) {
         const { snap, item } = await start(signal)
+        const center = toPoint(item, snap.area)
+        if (pick(snap.items, center) !== item) throw Error(failure)
         await verifyPoint(snap, item, point)(null, signal)
         if (abort.signal.aborted || !stillPointing()) throw Error(changed)
-        return { ...boundTarget(snap, item, 'click'), verify: verifyPoint(snap, item, toPoint(item, snap.area)) }
+        return { ...boundTarget(snap, item, 'click'), verify: verifyPoint(snap, item, center) }
       },
       async resolveDrag(signal) {
         const { snap, item, drop } = await start(signal, true)
