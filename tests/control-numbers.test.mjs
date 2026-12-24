@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs'
 import {
   MAX_CONTROL_NUMBERS,
   createControlNumberController,
+  holdPointedControl,
   selectControlNumberTargets,
   verifyHitIdentity,
 } from '../desktop/control-numbers.mjs'
@@ -103,6 +104,7 @@ function makeHarness({
     desktop: true,
     mode: 'local',
     localAx: true,
+    pointAndSpeak: true,
     localOcr: false,
     axTree: false,
     dryRun,
@@ -1402,7 +1404,7 @@ const dragWindow = (extra, more = []) => makeObservation([
 const dropSample = () => ({ point: destination, still: () => true })
 
 test('point and drag latches the destination before drain and reviews both names even in Turbo', async () => {
-  for (const text of ['把这个拖到那里', '从这里拖到那里。', 'Drag this there.', 'Arrastra esto hasta allí.']) {
+  for (const text of ['把这个拖到那里', '从这里拖到那里。', '把这个拖到这里', 'Drag this there.', 'Drag this here .', 'Arrastra esto hasta allí.', '¡Arrastra esto aquí!']) {
     const h = makeHarness({ observation: dragWindow(), config: { askPolicy: 'turbo', countdown: true } })
     let releases = 0
     const { ptt, settled } = pointRecording(h, () => false, () => { releases++; return dropSample() })
@@ -1532,4 +1534,101 @@ test('drag rejects a shifted control even inside normal click tolerance', async 
   h.session.review(h.session.state.id, true)
   await settled()
   assert.equal(h.performed.length, 0)
+})
+
+test('pointing defaults on only within authorized desktop control and can be switched off', async () => {
+  const settings = extra => executionSettings(
+    { desktop: true, localAx: true, mode: 'local', ...extra }, {}, false, false, { platform: 'linux', env: {} },
+  )
+  assert.equal(settings({}).pointAndSpeak, true)
+  assert.equal(settings({ dryRun: true }).pointAndSpeak, true)
+  for (const change of [{ desktop: false }, { localAx: false }, { guide: true }, { pointAndSpeak: false }]) {
+    const cfg = settings(change)
+    assert.equal(cfg.pointAndSpeak, false)
+    const h = makeHarness({ observation: saveButton(), config: cfg })
+    assert.equal(holdPointedControl(h.session, h.controller, () => ({})), null)
+    await assert.rejects(h.session.submitPointedControl(() => assert.fail('unexpected lookup')))
+    assert.equal(h.snapshotCalls.length, 0)
+  }
+})
+
+test('a physical click, returning to the same pixel or replacing the driver cancels pointing', async () => {
+  for (const reason of ['press', 'return', 'replace', 'button']) {
+    const h = makeHarness({ observation: saveButton() })
+    let owner = {
+      capabilities: { pointerSample: true },
+      focusState: () => ({ external: 42 }),
+      sample: { ...pointed, buttons: 0 }, screen: { getCursorScreenPoint: () => pointed },
+      observe() {}, pointerPressSeq: 0, nonJitterMoveSeq: 0,
+    }
+    const hold = holdPointedControl(h.session, h.controller, () => owner)
+    await flushPoint()
+    if (reason === 'press') owner.pointerPressSeq++
+    if (reason === 'return') owner.nonJitterMoveSeq++
+    if (reason === 'replace') owner = { ...owner }
+    if (reason === 'button') owner.sample.buttons = 1
+    hold.release()
+    await assert.rejects(hold.resolve(new AbortController().signal), /已变化/)
+    hold.dispose()
+    assert.equal(h.hitCalls.length, 0)
+    assert.equal(h.localAx.getCached(), null)
+  }
+})
+
+test('unanswered pointing reviews expire, clear their data and reject late approval', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const text of ['click this', 'drag this here']) {
+    const h = makeHarness({ observation: dragWindow(), config: { askPolicy: 'turbo' } })
+    const { ptt, settled } = pointRecording(h, () => true, dropSample)
+    ptt.onTranscript(text, true)
+    await ptt.commit(1)
+    await flushPoint()
+    const { phase, id } = h.session.state
+    assert.equal(phase, 'review')
+    t.mock.timers.tick(59_999)
+    assert.equal(h.session.state.phase, 'review')
+    t.mock.timers.tick(1)
+    await settled()
+    h.session.review(id, true)
+    assert.match(h.session.state.text, /过期/)
+    assert.equal(h.session.task, null)
+    assert.equal(h.localAx.getCached(), null)
+    assert.equal(h.performed.length, 0)
+  }
+})
+
+test('failed sampling still drains speech and never sends a pointing phrase for planning', async () => {
+  const h = makeHarness({ observation: dragWindow() })
+  let drained = false
+  const { ptt, settled } = pointRecording(h, () => true, () => { throw Error('lost display') })
+  ptt.onTranscript('drag this there', true)
+  await ptt.commit(1, { drain: async () => { drained = true } })
+  assert.ok(drained)
+  await assert.rejects(settled(), /前台窗口/)
+  assert.equal(h.localAx.getCached(), null)
+  assert.equal(h.performed.length, 0)
+})
+
+test('takeover retires the old review and permits a fresh gesture immediately', async () => {
+  const h = makeHarness({ observation: dragWindow() })
+  const first = pointRecording(h, () => false, dropSample)
+  first.ptt.onTranscript('drag this there', true)
+  await first.ptt.commit(1)
+  await flushPoint()
+  const oldId = h.session.state.id
+  assert.equal(h.session.state.phase, 'review')
+  h.session.takeOver()
+  await first.settled()
+  assert.equal(h.session.task, null)
+  assert.equal(h.localAx.getCached(), null)
+  const next = pointRecording(h)
+  next.ptt.onTranscript('click this', true)
+  await next.ptt.commit(1)
+  await flushPoint()
+  assert.equal(h.session.state.phase, 'review')
+  h.session.review(oldId, true)
+  assert.equal(h.performed.length, 0)
+  h.session.review(h.session.state.id, true)
+  await next.settled()
+  assert.deepEqual(h.performed.map(p => p.action.name), ['click'])
 })

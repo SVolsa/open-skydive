@@ -51,7 +51,7 @@ import {
 } from './ax.mjs'
 import { createGrid } from './grid.mjs'
 import { narrowTarget, chooseTarget, controlStrip } from './narrow-target.mjs'
-import { createControlNumberController } from './control-numbers.mjs'
+import { createControlNumberController, holdPointedControl } from './control-numbers.mjs'
 import { VisualStream } from './visual-stream.mjs'
 import { watchPlanning } from './planning-watch.mjs'
 import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
@@ -1994,29 +1994,6 @@ function startDictation() {
   }
 }
 
-function holdPointedControl() {
-  const owner = control
-  if (session.task || !session.config.localAx || session.config.guide || activeLive() || demonstration ||
-      !owner.capabilities.pointerSample || !owner.focusState().external) return null
-  function sample() {
-    if (owner !== control || !owner.focusState().external) return null
-    owner.observe()
-    if (owner !== control || owner.sample.buttons || !owner.focusState().external) return null
-    const point = screen.getCursorScreenPoint()
-    const movement = owner.nonJitterMoveSeq
-    return {
-      point,
-      still() {
-        if (owner !== control || movement !== owner.nonJitterMoveSeq || !owner.focusState().external) return false
-        const current = screen.getCursorScreenPoint()
-        return Math.hypot(current.x - point.x, current.y - point.y) <= 4
-      },
-    }
-  }
-  const start = sample()
-  return start && controlNumbers.holdPoint(start.point, start.still, sample)
-}
-
 const ptt = new PttSession({
   session,
   onPartial: (text) => send('transcript', { text, final: false, ptt: true }),
@@ -2907,7 +2884,7 @@ async function startMic(options = false) {
     // Reserve pointing phrases even when the target is unavailable. Never
     // let a failed local lookup turn into a model-selected coordinate.
     const pointing = isGlobalPtt && !options.literal && control
-      ? holdPointedControl() ?? {}
+      ? holdPointedControl(session, controlNumbers, () => control, activeLive() || demonstration) ?? {}
       : null
     ptt.begin(pttId, tts.echo.snapshot(), options.literal, pointing)
   }

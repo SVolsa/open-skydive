@@ -476,6 +476,39 @@ function buildBoundAction(item, gesture, axContext, { nearProtected = false, sho
   return action(base)
 }
 
+// The native pointer sample and its movement counters must refer to the same
+// poll. An out-and-back move, physical click, or replacement session retires it.
+export function holdPointedControl(session, numbers, getControl, blocked = false) {
+  const owner = getControl()
+  const { desktop, pointAndSpeak, localAx, guide } = session.config
+  if (blocked || session.task || !desktop || pointAndSpeak !== true || !localAx || guide ||
+      !owner?.capabilities.pointerSample) return null
+  const focus = owner.focusState().external
+  if (!focus) return null
+  const presses = owner.pointerPressSeq
+  function current() {
+    return owner === getControl() && !owner.closed && owner.pointerPressSeq === presses &&
+      !owner.sample.buttons && owner.focusState().external === focus
+  }
+  function sample() {
+    if (owner !== getControl()) return null
+    owner.observe()
+    if (!current()) return null
+    const { x, y } = owner.sample
+    const movement = owner.nonJitterMoveSeq
+    return {
+      point: { x, y },
+      still() {
+        if (!current() || movement !== owner.nonJitterMoveSeq) return false
+        const cursor = owner.screen.getCursorScreenPoint()
+        return Math.hypot(cursor.x - x, cursor.y - y) <= 4
+      },
+    }
+  }
+  const start = sample()
+  return start && numbers.holdPoint(start.point, start.still, sample)
+}
+
 export function createControlNumberController({
   localAx,
   getConfig = () => ({}),
@@ -763,6 +796,8 @@ export function createControlNumberController({
   // cursor when recognition finishes, even if it has the same label.
   function holdPoint(point, stillPointing, sampleEnd) {
     const failure = '无法确认鼠标指向的控件，请指向一个可见按钮后重试'
+    const changed = '鼠标或目标已变化，已取消操作。请重新指向后再说一次。'
+    const partial = '当前窗口的控件读取不完整，无法确认目标。请缩小共享范围后重试。'
     const dragFailure = '请在同一窗口指向两个不同的可见控件，松键后保持鼠标不动'
     const abort = new AbortController()
     let owned, observation, end
@@ -775,13 +810,14 @@ export function createControlNumberController({
     function capture() {
       if (pending || !pointInRawRect(point, getArea())) return null
       if (snapshot && snapshot.mode !== 'single') {
-        if (snapshot.mode !== 'all' || snapshot.partial) return null
+        if (snapshot.mode !== 'all' || snapshot.partial) return { incomplete: true }
         return { snap: snapshot, item: pick(snapshot.items, point) }
       }
       return captureFresh(abort.signal, Infinity, (cap) => {
         observation = cap.observation
         const item = pick(cap.selected.items, point)
-        if (!item || cap.partial || cap.selected.readOnly || observation.sensitiveFocused) return null
+        if (cap.partial) return { incomplete: true }
+        if (!item || cap.selected.readOnly || observation.sensitiveFocused) return null
         // Track invalidation immediately, but defer building a binding until
         // we know whether the utterance even references the pointer.
         owned = { mode: 'single', focusToken: cap.focusToken, area: cap.area, items: cap.selected.items }
@@ -790,13 +826,25 @@ export function createControlNumberController({
       }, { badges: false }).catch(() => null)
     }
     const ready = capture()
+    const verifyPoint = (snap, item, at, exact = false) => {
+      const verify = buildVerifier(snap, item, at, { exact })
+      return async (act, signal) => {
+        try {
+          return await verify(act, signal)
+        } catch (error) {
+          signal.throwIfAborted()
+          throw Error(changed, { cause: error })
+        }
+      }
+    }
     async function start(signal, drag = false) {
-      const { snap, item } = await ready ?? {}
+      const { snap, item, incomplete } = await ready ?? {}
       signal.throwIfAborted()
       const message = drag ? dragFailure : failure
       const still = drag ? end?.still : stillPointing
-      if (!item || abort.signal.aborted || snap.readOnly || !still?.() || !checkSnapshotFresh(snap).ok)
-        throw Error(message)
+      if (incomplete) throw Error(partial)
+      if (!item || snap.readOnly) throw Error(message)
+      if (abort.signal.aborted || !still?.() || !checkSnapshotFresh(snap).ok) throw Error(changed)
       const drop = drag && pick(snap.items, end.point)
       if (drag && (!drop || drop.id === item.id)) throw Error(message)
       if (snap === owned) {
@@ -818,9 +866,9 @@ export function createControlNumberController({
       },
       async resolve(signal) {
         const { snap, item } = await start(signal)
-        await buildVerifier(snap, item, point)(null, signal)
-        if (abort.signal.aborted || !stillPointing()) throw Error(failure)
-        return boundTarget(snap, item, 'click')
+        await verifyPoint(snap, item, point)(null, signal)
+        if (abort.signal.aborted || !stillPointing()) throw Error(changed)
+        return { ...boundTarget(snap, item, 'click'), verify: verifyPoint(snap, item, toPoint(item, snap.area)) }
       },
       async resolveDrag(signal) {
         const { snap, item, drop } = await start(signal, true)
@@ -828,13 +876,16 @@ export function createControlNumberController({
         const to = toPoint(drop, snap.area)
         if (pick(snap.items, from) !== item || pick(snap.items, to) !== drop) throw Error(dragFailure)
         const checkPath = () => {
-          if (abort.signal.aborted || !checkSnapshotFresh(snap).ok || snap.axContext.hitsProtectedDrag(from, to) ||
-              extractRawRects(getPanels?.()).some(panel => intersectsPanel(from, to, panel))) throw Error(dragFailure)
+          if (abort.signal.aborted || !checkSnapshotFresh(snap).ok) throw Error(changed)
+          if (snap.axContext.hitsProtectedDrag(from, to) ||
+              extractRawRects(getPanels?.()).some(panel => intersectsPanel(from, to, panel)))
+            throw Error('拖动路径经过敏感区域或悬浮面板，请调整窗口后重试')
         }
         checkPath()
-        await buildVerifier(snap, item, point, { exact: true })(null, signal)
-        await buildVerifier(snap, drop, end.point, { exact: true })(null, signal)
-        if (abort.signal.aborted || !end.still()) throw Error(dragFailure)
+        await verifyPoint(snap, item, point, true)(null, signal)
+        await verifyPoint(snap, drop, end.point, true)(null, signal)
+        if (!end.still()) throw Error(changed)
+        checkPath()
         const label = item.name.slice(0, 80) + ' → ' + drop.name.slice(0, 80)
         return {
           status: 'resolved',
@@ -842,8 +893,8 @@ export function createControlNumberController({
           action: action({ name: 'drag', x: item.x, y: item.y, x2: drop.x, y2: drop.y, note: label }),
           axContext: snap.axContext,
           async verify(act, signal) {
-            await buildVerifier(snap, drop, to, { exact: true })(act, signal)
-            await buildVerifier(snap, item, from, { exact: true })(act, signal)
+            await verifyPoint(snap, drop, to, true)(act, signal)
+            await verifyPoint(snap, item, from, true)(act, signal)
             checkPath()
           },
         }

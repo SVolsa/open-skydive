@@ -256,6 +256,7 @@ export class Control {
     this.jitter = new JitterFilter()
     this.userInputSeq = 0
     this.nonJitterMoveSeq = 0
+    this.pointerPressSeq = 0
     this.activePointerInput = false
     this.activeBorrow = null
     this.lastBorrowMetrics = null
@@ -388,6 +389,7 @@ export class Control {
     // physical HID state, so physical left/right presses must never be masked.
     const heldMask = this.os === 'darwin' ? 0 : this.held ? (this.held.button === 'right' ? 6 : 1) : 0
     const down = this.capabilities.pointerButtons && Boolean(newButtons & ~heldMask)
+    if (down) this.pointerPressSeq++
     const typing = this.capabilities.keyState && current.typing && !panel
     if (unexpected || (down && !onPanel) || typing) {
       this.userInputSeq++

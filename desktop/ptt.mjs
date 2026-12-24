@@ -25,7 +25,7 @@ export function joinUtteranceParts(parts) {
 
 // Only a complete standalone request may use a pointer binding. In
 // particular, quoted dictation and questions are not pointing gestures.
-const pointDrag = /^(?:请?\s*(?:把\s*这个|从\s*这里)\s*拖(?:动)?到\s*那(?:里|儿)|(?:please\s+)?drag\s+this\s+(?:to\s+)?there|arrastra\s+esto\s+(?:hasta\s+)?all[íi])[。.!！]?$/i
+const pointDrag = /^(?:请?\s*(?:把\s*这个|从\s*这里)\s*拖(?:动)?到\s*[这那](?:里|儿)|(?:please\s+)?drag\s+this\s+(?:to\s+)?(?:here|there)|arrastra\s+esto\s+(?:hasta\s+)?(?:all[íi]|aqu[íi]))[。.!！]?$/i
 const pointClick = /^(?:请?\s*点(?:击)?\s*(?:这个(?:\s*按钮)?|这里)|(?:please\s+)?click\s+(?:this(?:\s+button)?|here)|haz clic aqu[íi])[。.!！]?$/i
 
 export class PttSession {
@@ -141,7 +141,13 @@ export class PttSession {
     let drained = true
     try {
       // Latch the destination on key-up, before decoding the tail.
-      hold.pointing?.release?.()
+      try {
+        hold.pointing?.release?.()
+      } catch {
+        // A failed pointer sample cannot skip flushing the speech decoder.
+        hold.pointing?.dispose?.()
+        hold.pointing = {}
+      }
       if (drain) drained = (await drain()) !== false
     } catch {
       drained = false
@@ -200,10 +206,10 @@ export class PttSession {
     if (!finalText || recordingIntent(finalText) || unfinished(finalText)) {
       return this.incomplete(combined)
     }
-    const phrase = finalText.replace(/^¿|[?？]$/g, '').trim()
+    const phrase = finalText.normalize('NFC').replace(/^[¿¡]|[?？]+$/g, '').replace(/\s+([。.!！])$/u, '$1').trim()
     const drag = pointDrag.test(phrase)
     if (hold.pointing && (drag || pointClick.test(phrase))) {
-      if (hold.partial || edit.revised || phrase !== finalText) return this.incomplete(combined)
+      if (hold.partial || edit.revised || /[¿?？]/.test(finalText)) return this.incomplete(combined)
       const pointing = hold.pointing
       hold.pointing = null
       this.onCommit?.(finalText, pointing, drag ? 'drag' : 'click')
