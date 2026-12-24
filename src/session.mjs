@@ -1738,18 +1738,29 @@ export class Session {
       throw Error('请开启本地控件读取并结束当前任务')
     return this.#startExternal(
       [{ name: 'locate', gesture: 'click', label }, { name: 'done', text: '已完成' }],
-      'Target · ' + label, { targetHint: hint },
+      'Target · ' + label, { resolveTarget: signal => this.host.resolveNarrowTarget({ label, hint }, signal) },
     )
   }
 
-  #startExternal(pending, goal, { onAccepted, prepare, assertTarget, checkClick, targetHint }) {
+  // A one-shot resolver captured in the main process, never a renderer
+  // coordinate or a string that can fall through to OCR or a cloud planner.
+  async submitPointedControl(resolvePoint) {
+    if (!this.config.desktop || !this.config.localAx || this.task || typeof resolvePoint !== 'function')
+      throw Error('请开启本地控件读取并结束当前任务')
+    return this.#startExternal(
+      [{ name: 'locate', gesture: 'click', label: '鼠标指向的控件' }, { name: 'done', text: '已完成' }],
+      '点击鼠标指向的控件', { resolveTarget: resolvePoint, voice: true },
+    )
+  }
+
+  #startExternal(pending, goal, { onAccepted, prepare, assertTarget, checkClick, resolveTarget, voice = false }) {
     if (
       this.config.guide &&
       pending.some((a) => !visibleOnly.has(a.name === 'locate' ? a.gesture : a.name))
     ) {
       throw Error('仅标注模式下不能操作界面，请改用“圈出”或“指出”')
     }
-    if (!targetHint && !this.config.localOcr && pending.some((a) => a.name === 'locate')) {
+    if (!resolveTarget && !this.config.localOcr && pending.some((a) => a.name === 'locate')) {
       throw Error('请在设置中启用本地文字定位')
     }
     onAccepted?.()
@@ -1760,12 +1771,12 @@ export class Session {
     this.task = {
       activity: new Activity(),
       goal: String(goal || 'MCP action').slice(0, 200),
-      voice: false,
+      voice,
       history: [],
       recordedSteps: [],
       pending,
+      resolveTarget,
       prepare,
-      targetHint,
       assertTarget,
       checkClick,
       rounds: 1,
@@ -2313,7 +2324,7 @@ export class Session {
           task.pending[0] = { name: 'done', text: msg, controlPreview: true }
         }
       }
-      const byName = a.name === 'locate' && cfg.desktop && cfg.localAx && this.host.resolveControlName
+      const byName = a.name === 'locate' && cfg.desktop && cfg.localAx && (task.resolveTarget || this.host.resolveControlName)
       if (a.name === 'controlNumber' || byName) {
         task.skipMemory = true
         if (!cfg.desktop || (!byName && !this.host.resolveControlNumber)) {
@@ -2321,8 +2332,8 @@ export class Session {
         }
         this.update('thinking', byName ? a.label : '#' + a.number)
         signal.throwIfAborted()
-        const request = task.targetHint
-          ? this.host.resolveNarrowTarget({ label: a.label, hint: task.targetHint }, signal)
+        const request = task.resolveTarget
+          ? task.resolveTarget(signal)
           : byName ? this.host.resolveControlName(a, signal) : this.host.resolveControlNumber(a, signal)
         const resolved = await untilAbort(request, signal)
         signal.throwIfAborted()
@@ -2635,7 +2646,7 @@ export class Session {
       // A matching goal cannot prove that the new coordinates point at
       // the corrected control. Review the actual input even in Turbo.
       const continuing = task.live?.continuation && isInput(a)
-      const review = continuing || !!task.checkClick || !!task.targetHint || decision.requiresReview
+      const review = continuing || !!task.checkClick || !!task.resolveTarget || decision.requiresReview
       const strictWatch = Boolean(decision.safetyFloor || resolvedRisk === 'unknown')
       if (task.turn) task.turn.strictWatch = strictWatch
       const startApproval = decision.allowGrouped
@@ -2670,7 +2681,7 @@ export class Session {
           required:
             continuing ||
             !!task.checkClick ||
-            !!task.targetHint ||
+            !!task.resolveTarget ||
             Boolean(decision.safetyFloor) ||
             !decision.allowCountdown ||
             groupReview ||

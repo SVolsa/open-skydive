@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { PttSession } from '../desktop/ptt.mjs'
 import { planLocal, parseControlNumberCommand } from '../src/local.mjs'
 import { chooseTarget, narrowTarget, controlStrip } from '../desktop/narrow-target.mjs'
 import { createGrid } from '../desktop/grid.mjs'
@@ -1224,4 +1225,168 @@ test('grid mode retires the control numbers it replaces before capture', async (
   grid.clear()
   assert.equal(h.session.state.phase, 'error')
   assert.equal(h.performed.length, 0)
+})
+
+const pointed = { x: 291, y: 245 }
+const flushPoint = () => new Promise((resolve) => setImmediate(resolve))
+
+function pointRecording(h, still = () => true) {
+  let task
+  const ptt = new PttSession({
+    session: h.session,
+    onCommit(text, binding) {
+      assert.ok(binding, 'a pointing command must not reach the ordinary planner')
+      task = h.session.submitPointedControl(binding.resolve).finally(binding.dispose)
+    },
+  })
+  ptt.begin(1, null, null, h.controller.holdPoint(pointed, still))
+  return { ptt, settled: () => task }
+}
+
+test('global PTT picks the pointed namesake, always reviews, then rechecks before one click', async () => {
+  for (const phrase of ['点击这个', '点这里。', 'Click this.', 'please click this button', 'Haz clic aquí.']) {
+    const obs = makeObservation([
+      makeCandidate({ id: 'other', name: 'Save', rx: 140, ry: 120 }),
+      makeCandidate({ id: 'chosen', name: 'Save', rx: 280, ry: 240 }),
+    ])
+    const h = makeHarness({ observation: obs, config: { mode: 'vision', askPolicy: 'turbo', countdown: true } })
+    const { ptt, settled } = pointRecording(h)
+    await flushPoint()
+    assert.equal(h.snapshotCalls.length, 1)
+    ptt.onTranscript(phrase, true)
+    assert.equal(h.performed.length, 0)
+    await ptt.commit(1)
+    await flushPoint()
+    assert.equal(h.session.state.phase, 'review', h.session.state.text)
+    assert.match(h.session.state.text, /Save/)
+    assert.equal(h.session.state.countdownMs, 0)
+    assert.equal(h.performed.length, 0)
+    assert.deepEqual(h.hitCalls[0].point, pointed)
+    assert.equal(h.hitCalls[0].binding.id, 'chosen')
+    const id = h.session.state.id
+    h.session.review(id, true)
+    await settled()
+    h.session.review(id, true)
+    assert.equal(h.performed.length, 1, h.session.state.text)
+    assert.equal(h.performed[0].action.name, 'click')
+    assert.deepEqual(h.hitCalls[1].point, { x: 320, y: 256 })
+    assert.ok(h.hitCalls.every(call => call.binding.id === 'chosen'))
+    assert.equal(h.session.memory.length, 0)
+  }
+})
+
+test('pointing fails closed if the pointer, window, scope or control changes during speech', async () => {
+  for (const reason of ['moved', 'focus', 'scroll', 'area', 'obscured', 'changed', 'revoked']) {
+    const h = makeHarness({ observation: saveButton(), hitTestImpl: () => ({ ok: true, matched: reason !== 'changed' }) })
+    let still = true
+    const { ptt, settled } = pointRecording(h, () => still)
+    await flushPoint()
+    if (reason === 'moved') still = false
+    if (reason === 'focus') { h.setFocus(12); h.setFocus(42) }
+    if (reason === 'scroll') h.controller.notifyScroll()
+    if (reason === 'area') h.setArea({ ...AREA, x: 120 })
+    if (reason === 'obscured') h.setPanels([{ x: 280, y: 240, width: 400, height: 200 }])
+    if (reason === 'revoked') h.setLocalAx(false)
+    ptt.onTranscript('click here', true)
+    await ptt.commit(1)
+    if (reason === 'revoked') await assert.rejects(settled(), /本地控件/)
+    else {
+      await settled()
+      assert.equal(h.session.state.phase, 'error', reason)
+    }
+    assert.equal(h.performed.length, 0)
+    assert.equal(h.snapshotCalls.length, 1)
+  }
+})
+
+test('no pointed input for ambiguous, sensitive, unnamed, missing or read-only targets', async () => {
+  const save = makeCandidate({ id: 'save', name: 'Save', rx: 280, ry: 240 })
+  const other = makeCandidate({ id: 'other', name: 'Other', rx: 282, ry: 241 })
+  for (const observation of [
+    makeObservation([]), makeObservation([save, other]),
+    makeObservation([makeCandidate({ id: 'x', rx: 280, ry: 240 })]),
+    makeObservation([save], { readOnly: true }),
+    makeObservation([save], { sensitiveFocused: true }),
+    makeObservation([save], { protectedRects: [{ rawRect: { x: 280, y: 240, width: 40, height: 20 } }] }),
+  ]) {
+    const h = makeHarness({ observation })
+    const { ptt, settled } = pointRecording(h)
+    ptt.onTranscript('点击这个按钮', true)
+    await ptt.commit(1)
+    await settled()
+    assert.equal(h.session.state.phase, 'error')
+    assert.equal(h.performed.length, 0)
+  }
+})
+
+test('a changed target after approval preview cancels the pointed click', async () => {
+  let matched = true
+  const h = makeHarness({ observation: saveButton(), hitTestImpl: () => ({ ok: true, matched }) })
+  const { ptt, settled } = pointRecording(h)
+  ptt.onTranscript('点这个', true)
+  await ptt.commit(1)
+  await flushPoint()
+  assert.equal(h.session.state.phase, 'review')
+  matched = false
+  h.session.review(h.session.state.id, true)
+  await settled()
+  assert.equal(h.performed.length, 0)
+  assert.equal(h.session.state.phase, 'error')
+})
+
+test('pointing in dry run previews without clicking, cancellation discards a delayed snapshot', async () => {
+  const h = makeHarness({ observation: saveButton(), dryRun: true })
+  const { ptt, settled } = pointRecording(h)
+  ptt.onTranscript('点击 这个', true)
+  await ptt.commit(1)
+  await settled()
+  assert.equal(h.session.state.phase, 'done')
+  assert.ok(h.overlayEvents.some(e => e.name === 'mark' && e.label.includes('Save')))
+  assert.equal(h.performed.length, 0)
+
+  const delayed = Promise.withResolvers()
+  h.setObservation(() => delayed.promise)
+  const first = pointRecording(h)
+  first.ptt.cancel('escape')
+  h.setObservation(saveButton())
+  await h.controller.show()
+  delayed.resolve({ ok: true, observation: saveButton() })
+  await flushPoint()
+  assert.equal(h.controller.hasActive(), true)
+  assert.equal((await h.controller.resolveNumber(1)).item.name, 'Save')
+  assert.equal(h.performed.length, 0)
+})
+
+test('ordinary PTT keeps numbered controls and never uses a pointing binding for dictation', async () => {
+  const h = makeHarness({ observation: saveButton() })
+  await h.controller.show()
+  const commands = []
+  const ptt = new PttSession({ session: h.session, onCommit(text, binding) {
+    assert.equal(binding, undefined)
+    commands.push(text)
+  } })
+  for (const phrase of ['点击编号 1', 'type click this', 'click this?', '点击这个？', '不要点击这个', 'click this, cancel']) {
+    ptt.begin(1, null, null, h.controller.holdPoint(pointed, () => true))
+    ptt.onTranscript(phrase, true)
+    await ptt.commit(1)
+  }
+  assert.deepEqual(commands, ['点击编号 1', 'type click this'])
+  assert.equal(h.controller.hasActive(), true)
+  assert.equal(h.snapshotCalls.length, 1)
+  assert.equal(h.hitCalls.length, 0)
+})
+
+test('pointing requires a final transcript, successful drain and an uninterrupted recording', async () => {
+  for (const abort of ['partial', 'failed drain', 'cancel']) {
+    const h = makeHarness({ observation: saveButton() })
+    const { ptt, settled } = pointRecording(h)
+    ptt.onTranscript('click this', abort !== 'partial')
+    const drain = Promise.withResolvers()
+    const pending = ptt.commit(1, { drain: () => drain.promise })
+    if (abort === 'cancel') ptt.cancel('escape')
+    drain.resolve(abort !== 'failed drain')
+    assert.equal((await pending).committed, false)
+    assert.equal(settled(), undefined)
+    assert.equal(h.hitCalls.length, 0)
+  }
 })

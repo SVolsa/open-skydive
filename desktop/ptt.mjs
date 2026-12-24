@@ -23,6 +23,10 @@ export function joinUtteranceParts(parts) {
   return out.trim()
 }
 
+// Only a complete standalone request may use a pointer binding. In
+// particular, quoted dictation and questions are not pointing gestures.
+const pointClick = /^(?:请?\s*点(?:击)?\s*(?:这个(?:\s*按钮)?|这里)|(?:please\s+)?click\s+(?:this(?:\s+button)?|here)|haz clic aqu[íi])[。.!！]?$/i
+
 export class PttSession {
   constructor({ session, isEcho, onPartial, onCommit, onDiscard, onCancel } = {}) {
     this.session = session
@@ -46,7 +50,7 @@ export class PttSession {
     return this.active ? this.active.id : null
   }
 
-  begin(id, echo = this.isEcho, literal = null) {
+  begin(id, echo = this.isEcho, literal = null, pointing = null) {
     if (this.active) this.cancel('superseded')
     const pttId = id ?? Symbol('ptt')
     // Bind before microphone permission or decoder startup can yield. A
@@ -55,6 +59,7 @@ export class PttSession {
     this.active = {
       id: pttId,
       literal,
+      pointing,
       echo,
       task,
       runId: task?.runId,
@@ -149,6 +154,7 @@ export class PttSession {
       }
       return this.finish(hold, drained)
     } finally {
+      hold.pointing?.dispose?.()
       hold.release?.()
     }
   }
@@ -191,7 +197,12 @@ export class PttSession {
     if (!finalText || recordingIntent(finalText) || unfinished(finalText)) {
       return this.incomplete(combined)
     }
-    this.onCommit?.(finalText)
+    if (hold.pointing && pointClick.test(finalText.replace(/[?？]$/, ''))) {
+      if (hold.partial || edit.revised || /[?？]$/.test(finalText)) return this.incomplete(combined)
+      const pointing = hold.pointing
+      hold.pointing = null
+      this.onCommit?.(finalText, pointing)
+    } else this.onCommit?.(finalText)
     return { committed: true, text: finalText }
   }
 
@@ -210,6 +221,7 @@ export class PttSession {
     // A lost key-up, disconnected mic or interrupted drain cannot establish
     // that the speaker meant to release a pending desktop action.
     if (this.current(hold) && reason !== 'released-before-ready') this.session?.takeOver('语音输入中断，已暂停操作')
+    hold.pointing?.dispose?.()
     hold.release?.()
     this.onCancel?.(reason)
     return true

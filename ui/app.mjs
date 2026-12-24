@@ -3040,6 +3040,9 @@ function refreshShortcuts() {
     note.textContent = t(
       '按住全局快捷键即可在不切换当前窗口的情况下说话，松开后提交一次；按 Esc、锁屏、休眠或超过 60 秒会自动取消收音。',
     )
+    if (st.controlNumbersSupported) {
+      note.textContent += ' ' + t('开启本地控件读取后，指向按钮，按住快捷键说“点击这个”。松开后核对目标并确认。')
+    }
   } else if (st.globalPttReason === 'wayland-no-key-state') {
     note.textContent = t(
       'Wayland 会话不向后台应用提供可靠的全局松键状态，已自动降级：请使用面板内按住说话或快捷键点按切换收音，悬浮栏会实时显示收音状态。',

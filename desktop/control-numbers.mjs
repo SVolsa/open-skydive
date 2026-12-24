@@ -566,7 +566,7 @@ export function createControlNumberController({
     return { ok: true, reason: null, message: '' }
   }
 
-  function buildVerifier(snap, item) {
+  function buildVerifier(snap, item, point = rectCenter(item.rawRect)) {
     return async function verifyLocalControl(_act, signal) {
       signal?.throwIfAborted()
       const fresh = checkSnapshotFresh(snap)
@@ -584,7 +584,6 @@ export function createControlNumberController({
         invalidate('reverify_failed')
         throw Error(INVALIDATION_MESSAGES.reverify_failed)
       }
-      const point = rectCenter(item.rawRect)
       const currentPanels = extractRawRects(getPanels?.())
       if (currentPanels.some((p) => pointInRawRect(point, p))) {
         invalidate('reverify_failed')
@@ -611,7 +610,7 @@ export function createControlNumberController({
     assertLocalAxReady()
     // Starting a read replaces the AX cache, so the previous badges are no longer usable.
     if (snapshot) invalidate('refresh')
-    const request = { focus: getFocusToken?.() }
+    const request = { focus: getFocusToken?.(), signal }
     pending = request
     let res
     try {
@@ -754,6 +753,47 @@ export function createControlNumberController({
     }
   }
 
+  // Bind the control at key-down. Never look up a replacement under the
+  // cursor when recognition finishes, even if it has the same label.
+  function holdPoint(point, stillPointing) {
+    const failure = '无法确认鼠标指向的控件，请指向一个可见按钮后重试'
+    const abort = new AbortController()
+    let owned
+    const pick = (items) => {
+      const hits = items.filter(({ rawRect }) => pointInRawRect(point, rawRect))
+      if (hits.length === 1 && hits[0].name && !hits[0].nearProtected) return hits[0]
+    }
+    // Keep visible numbers usable for unrelated PTT commands.
+    function capture() {
+      if (pending || !pointInRawRect(point, getArea())) return null
+      if (snapshot && snapshot.mode !== 'single') return { snap: snapshot, item: pick(snapshot.items) }
+      return captureFresh(abort.signal, Infinity, (cap) => {
+        const item = pick(cap.selected.items)
+        if (!item || cap.partial || cap.selected.readOnly || cap.observation.sensitiveFocused) return null
+        owned = installSnapshot(cap, [item], 'single')
+        return { snap: owned, item }
+      }).catch(() => null)
+    }
+    const ready = capture()
+    return {
+      dispose() {
+        abort.abort()
+        if (pending?.signal === abort.signal || (owned && snapshot === owned)) invalidate('cleared')
+      },
+      async resolve(signal) {
+        const { snap, item } = await ready ?? {}
+        signal.throwIfAborted()
+        if (!item || abort.signal.aborted || snap.readOnly || snap.axContext.sensitiveFocused ||
+            !stillPointing() || !checkSnapshotFresh(snap).ok) throw Error(failure)
+        // Check the actual indicated point before showing approval. The
+        // normal local verifier checks the click center again after approval.
+        await buildVerifier(snap, item, point)(null, signal)
+        if (abort.signal.aborted || !stillPointing()) throw Error(failure)
+        return boundTarget(snap, item, 'click')
+      },
+    }
+  }
+
   async function resolveByName(label, gesture = 'click', signal) {
     const cleanLabel = String(label || '').trim()
     if (!cleanLabel) throw Error('请提供控件名称')
@@ -819,6 +859,10 @@ export function createControlNumberController({
     }
     // Track the binding during approval without showing a numbered badge.
     const singleSnap = installSnapshot(cap, [match], 'single', cleanLabel)
+    return boundTarget(singleSnap, match, gesture)
+  }
+
+  function boundTarget(singleSnap, match, gesture) {
     const { axContext } = singleSnap
     const built = buildBoundAction(match, gesture, axContext, {
       nearProtected: match.nearProtected,
@@ -830,7 +874,7 @@ export function createControlNumberController({
       item: match,
       axContext,
       nearProtected: match.nearProtected,
-      label: match.name || cleanLabel,
+      label: match.name || singleSnap.queryLabel,
       verify: gesture === 'mark' ? null : buildVerifier(singleSnap, match),
     }
   }
@@ -843,6 +887,7 @@ export function createControlNumberController({
     toggle,
     resolveNumber,
     resolveByName,
+    holdPoint,
     invalidate,
     observeFocus(token) {
       if ((pending && token !== pending.focus) || (snapshot && token !== snapshot.focusToken)) {

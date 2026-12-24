@@ -1991,12 +1991,31 @@ function startDictation() {
   }
 }
 
+function holdPointedControl() {
+  const owner = control
+  if (session.task || !session.config.localAx || session.config.guide || activeLive() || demonstration ||
+      !owner.capabilities.pointerSample || !owner.focusState().external) return null
+  const point = screen.getCursorScreenPoint()
+  const movement = owner.nonJitterMoveSeq
+  return controlNumbers.holdPoint(point, () => {
+    if (owner !== control || movement !== owner.nonJitterMoveSeq || !owner.focusState().external) return false
+    const current = screen.getCursorScreenPoint()
+    return Math.hypot(current.x - point.x, current.y - point.y) <= 4
+  })
+}
+
 const ptt = new PttSession({
   session,
   onPartial: (text) => send('transcript', { text, final: false, ptt: true }),
-  onCommit: (text) => {
+  onCommit: (text, pointing) => {
     send('voiceStage', '')
     send('transcript', { text: '', final: true, ptt: true })
+    if (pointing) {
+      void session.submitPointedControl(pointing.resolve)
+        .catch(error => send('error', error.message))
+        .finally(pointing.dispose)
+      return
+    }
     if (layoutCommand(text)) {
       void arrangeWindow(text).catch(error => send('error', error.message))
       return
@@ -2871,7 +2890,14 @@ async function startMic(options = false) {
   liveRun++
   if (mic || ptt.isActive()) stopMic('mic-restart')
   const run = ++voiceRun
-  if (isPtt) ptt.begin(pttId, tts.echo.snapshot(), options.literal)
+  if (isPtt) {
+    // Reserve pointing phrases even when the target is unavailable. Never
+    // let a failed local lookup turn into a model-selected coordinate.
+    const pointing = isGlobalPtt && !options.literal && control
+      ? holdPointedControl() ?? {}
+      : null
+    ptt.begin(pttId, tts.echo.snapshot(), options.literal, pointing)
+  }
   if (process.platform === 'darwin' && !(await systemPreferences.askForMediaAccess('microphone'))) {
     if (run !== voiceRun) return
     if (isPtt) ptt.cancel('mic-permission-denied')
