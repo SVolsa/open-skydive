@@ -8,7 +8,9 @@ import {
   createAxContext,
   pointInRawRect,
   rectIntersectsRawRect,
+  toPoint,
 } from '../src/actions.mjs'
+import { intersectsPanel } from '../src/viewport.mjs'
 import { isSensitiveRole } from '../src/safety-floor.mjs'
 
 export const MAX_CONTROL_NUMBERS = 48
@@ -258,6 +260,7 @@ export function selectControlNumberTargets(
     protectedRects = null,
     maxCount = MAX_CONTROL_NUMBERS,
     proximityPx = CONTROL_NUMBER_PROXIMITY_PX,
+    badges = true,
   } = {},
 ) {
   if (!observation || typeof observation !== 'object' || !Array.isArray(observation.candidates)) {
@@ -346,6 +349,8 @@ export function selectControlNumberTargets(
     })
   }
 
+  // Pointing needs hit regions only. Skip sorting and pairwise badge placement.
+  if (!badges) return { items: eligible, readOnly }
   const ordered = sortInReadingOrder(eligible)
   const cap =
     maxCount === Infinity
@@ -566,7 +571,7 @@ export function createControlNumberController({
     return { ok: true, reason: null, message: '' }
   }
 
-  function buildVerifier(snap, item, point = rectCenter(item.rawRect)) {
+  function buildVerifier(snap, item, point = rectCenter(item.rawRect), { exact = false } = {}) {
     return async function verifyLocalControl(_act, signal) {
       signal?.throwIfAborted()
       const fresh = checkSnapshotFresh(snap)
@@ -598,7 +603,7 @@ export function createControlNumberController({
       const afterFresh = checkSnapshotFresh(snap)
       if (!afterFresh.ok) throw Error(afterFresh.message)
       const check = verifyHitIdentity(item, hit, { driftPx })
-      if (!check.ok) {
+      if (!check.ok || (exact && !sameRect(item.rawRect, hit.rawRect))) {
         invalidate('reverify_failed')
         throw Error(INVALIDATION_MESSAGES.reverify_failed)
       }
@@ -606,7 +611,7 @@ export function createControlNumberController({
     }
   }
 
-  async function captureFresh(signal, limit, apply) {
+  async function captureFresh(signal, limit, apply, { badges = true } = {}) {
     assertLocalAxReady()
     // Starting a read replaces the AX cache, so the previous badges are no longer usable.
     if (snapshot) invalidate('refresh')
@@ -646,6 +651,7 @@ export function createControlNumberController({
       panels,
       occluders,
       maxCount: limit,
+      badges,
     })
     const stats = res.stats
     return apply({
@@ -669,9 +675,9 @@ export function createControlNumberController({
     }
   }
 
-  function installSnapshot({ observation, focusToken, area, selected }, items, mode, queryLabel = '') {
+  function installSnapshot({ observation, focusToken, area, selected, partial }, items, mode, queryLabel = '') {
     const axContext = createAxContext(scopedObservation(observation, items), { maxPromptChars: Infinity })
-    snapshot = { mode, queryLabel, focusToken, area, axContext, items, readOnly: selected.readOnly }
+    snapshot = { mode, queryLabel, focusToken, area, axContext, items, readOnly: selected.readOnly, partial: partial || selected.truncated }
     lastInvalidationReason = null
     if (mode === 'single') overlay({ name: 'clearControlNumbers' })
     else overlay({ name: 'controlNumbers', mode, items: toOverlayItems(items) })
@@ -755,41 +761,92 @@ export function createControlNumberController({
 
   // Bind the control at key-down. Never look up a replacement under the
   // cursor when recognition finishes, even if it has the same label.
-  function holdPoint(point, stillPointing) {
+  function holdPoint(point, stillPointing, sampleEnd) {
     const failure = '无法确认鼠标指向的控件，请指向一个可见按钮后重试'
+    const dragFailure = '请在同一窗口指向两个不同的可见控件，松键后保持鼠标不动'
     const abort = new AbortController()
-    let owned
-    const pick = (items) => {
-      const hits = items.filter(({ rawRect }) => pointInRawRect(point, rawRect))
+    let owned, observation, end
+    function pick(items, at) {
+      const hits = items.filter(({ rawRect: r }) =>
+        at.x >= r.x && at.x < r.x + r.width && at.y >= r.y && at.y < r.y + r.height)
       if (hits.length === 1 && hits[0].name && !hits[0].nearProtected) return hits[0]
     }
     // Keep visible numbers usable for unrelated PTT commands.
     function capture() {
       if (pending || !pointInRawRect(point, getArea())) return null
-      if (snapshot && snapshot.mode !== 'single') return { snap: snapshot, item: pick(snapshot.items) }
+      if (snapshot && snapshot.mode !== 'single') {
+        if (snapshot.mode !== 'all' || snapshot.partial) return null
+        return { snap: snapshot, item: pick(snapshot.items, point) }
+      }
       return captureFresh(abort.signal, Infinity, (cap) => {
-        const item = pick(cap.selected.items)
-        if (!item || cap.partial || cap.selected.readOnly || cap.observation.sensitiveFocused) return null
-        owned = installSnapshot(cap, [item], 'single')
+        observation = cap.observation
+        const item = pick(cap.selected.items, point)
+        if (!item || cap.partial || cap.selected.readOnly || observation.sensitiveFocused) return null
+        // Track invalidation immediately, but defer building a binding until
+        // we know whether the utterance even references the pointer.
+        owned = { mode: 'single', focusToken: cap.focusToken, area: cap.area, items: cap.selected.items }
+        snapshot = owned
         return { snap: owned, item }
-      }).catch(() => null)
+      }, { badges: false }).catch(() => null)
     }
     const ready = capture()
+    async function start(signal, drag = false) {
+      const { snap, item } = await ready ?? {}
+      signal.throwIfAborted()
+      const message = drag ? dragFailure : failure
+      const still = drag ? end?.still : stillPointing
+      if (!item || abort.signal.aborted || snap.readOnly || !still?.() || !checkSnapshotFresh(snap).ok)
+        throw Error(message)
+      const drop = drag && pick(snap.items, end.point)
+      if (drag && (!drop || drop.id === item.id)) throw Error(message)
+      if (snap === owned) {
+        const items = drag ? [item, drop] : [item]
+        snap.axContext = createAxContext(scopedObservation(observation, items), { maxPromptChars: Infinity })
+      }
+      if (snap.axContext.sensitiveFocused) throw Error(message)
+      return { snap, item, drop }
+    }
     return {
+      release() {
+        end = sampleEnd?.()
+      },
       dispose() {
         abort.abort()
         if (pending?.signal === abort.signal || (owned && snapshot === owned)) invalidate('cleared')
+        // Never clear a subsequent read or the numbered controls we borrowed.
+        if (observation && localAx.getCached?.()?.observation === observation) localAx.clear()
       },
       async resolve(signal) {
-        const { snap, item } = await ready ?? {}
-        signal.throwIfAborted()
-        if (!item || abort.signal.aborted || snap.readOnly || snap.axContext.sensitiveFocused ||
-            !stillPointing() || !checkSnapshotFresh(snap).ok) throw Error(failure)
-        // Check the actual indicated point before showing approval. The
-        // normal local verifier checks the click center again after approval.
+        const { snap, item } = await start(signal)
         await buildVerifier(snap, item, point)(null, signal)
         if (abort.signal.aborted || !stillPointing()) throw Error(failure)
         return boundTarget(snap, item, 'click')
+      },
+      async resolveDrag(signal) {
+        const { snap, item, drop } = await start(signal, true)
+        const from = toPoint(item, snap.area)
+        const to = toPoint(drop, snap.area)
+        if (pick(snap.items, from) !== item || pick(snap.items, to) !== drop) throw Error(dragFailure)
+        const checkPath = () => {
+          if (abort.signal.aborted || !checkSnapshotFresh(snap).ok || snap.axContext.hitsProtectedDrag(from, to) ||
+              extractRawRects(getPanels?.()).some(panel => intersectsPanel(from, to, panel))) throw Error(dragFailure)
+        }
+        checkPath()
+        await buildVerifier(snap, item, point, { exact: true })(null, signal)
+        await buildVerifier(snap, drop, end.point, { exact: true })(null, signal)
+        if (abort.signal.aborted || !end.still()) throw Error(dragFailure)
+        const label = item.name.slice(0, 80) + ' → ' + drop.name.slice(0, 80)
+        return {
+          status: 'resolved',
+          label,
+          action: action({ name: 'drag', x: item.x, y: item.y, x2: drop.x, y2: drop.y, note: label }),
+          axContext: snap.axContext,
+          async verify(act, signal) {
+            await buildVerifier(snap, drop, to, { exact: true })(act, signal)
+            await buildVerifier(snap, item, from, { exact: true })(act, signal)
+            checkPath()
+          },
+        }
       },
     }
   }

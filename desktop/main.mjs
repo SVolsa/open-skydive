@@ -1442,7 +1442,7 @@ const host = {
           session.task?.local && !session.task.external) {
         a = { ...a, x: 500, y: 500 }
       }
-      await control.dodgePanelFor(a, signal)
+      if (!verifyAx?.verifyDrag) await control.dodgePanelFor(a, signal)
       const settle = cfg.mode === 'vision' && !cfg.guide && !session.task?.flow && !session.task?.live
       const hasMoreInBatch = Boolean(session.task?.pending?.length)
       const mayLaunchApp =
@@ -1510,6 +1510,9 @@ const host = {
   },
   preview(a) {
     control?.rememberTarget(a)
+    if (a.name === 'drag') {
+      mark({ name: 'arrow', x: a.x, y: a.y, x2: a.x2, y2: a.y2, color: 'amber', preview: true })
+    }
     if (a.x != null) {
       mark({
         name: 'mark',
@@ -1995,23 +1998,33 @@ function holdPointedControl() {
   const owner = control
   if (session.task || !session.config.localAx || session.config.guide || activeLive() || demonstration ||
       !owner.capabilities.pointerSample || !owner.focusState().external) return null
-  const point = screen.getCursorScreenPoint()
-  const movement = owner.nonJitterMoveSeq
-  return controlNumbers.holdPoint(point, () => {
-    if (owner !== control || movement !== owner.nonJitterMoveSeq || !owner.focusState().external) return false
-    const current = screen.getCursorScreenPoint()
-    return Math.hypot(current.x - point.x, current.y - point.y) <= 4
-  })
+  function sample() {
+    if (owner !== control || !owner.focusState().external) return null
+    owner.observe()
+    if (owner !== control || owner.sample.buttons || !owner.focusState().external) return null
+    const point = screen.getCursorScreenPoint()
+    const movement = owner.nonJitterMoveSeq
+    return {
+      point,
+      still() {
+        if (owner !== control || movement !== owner.nonJitterMoveSeq || !owner.focusState().external) return false
+        const current = screen.getCursorScreenPoint()
+        return Math.hypot(current.x - point.x, current.y - point.y) <= 4
+      },
+    }
+  }
+  const start = sample()
+  return start && controlNumbers.holdPoint(start.point, start.still, sample)
 }
 
 const ptt = new PttSession({
   session,
   onPartial: (text) => send('transcript', { text, final: false, ptt: true }),
-  onCommit: (text, pointing) => {
+  onCommit: (text, pointing, gesture) => {
     send('voiceStage', '')
     send('transcript', { text: '', final: true, ptt: true })
     if (pointing) {
-      void session.submitPointedControl(pointing.resolve)
+      void session.submitPointedControl(gesture === 'drag' ? pointing.resolveDrag : pointing.resolve, gesture)
         .catch(error => send('error', error.message))
         .finally(pointing.dispose)
       return

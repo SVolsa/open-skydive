@@ -1744,12 +1744,13 @@ export class Session {
 
   // A one-shot resolver captured in the main process, never a renderer
   // coordinate or a string that can fall through to OCR or a cloud planner.
-  async submitPointedControl(resolvePoint) {
-    if (!this.config.desktop || !this.config.localAx || this.task || typeof resolvePoint !== 'function')
-      throw Error('请开启本地控件读取并结束当前任务')
+  async submitPointedControl(resolvePoint, gesture = 'click') {
+    if (!this.config.desktop || !this.config.localAx || this.task || typeof resolvePoint !== 'function' ||
+        !['click', 'drag'].includes(gesture)) throw Error('请开启本地控件读取并结束当前任务')
+    const goal = gesture === 'drag' ? '拖动鼠标指向的控件' : '点击鼠标指向的控件'
     return this.#startExternal(
-      [{ name: 'locate', gesture: 'click', label: '鼠标指向的控件' }, { name: 'done', text: '已完成' }],
-      '点击鼠标指向的控件', { resolveTarget: resolvePoint, voice: true },
+      [{ name: 'locate', gesture, label: '鼠标指向的控件' }, { name: 'done', text: '已完成' }],
+      goal, { resolveTarget: resolvePoint, voice: true },
     )
   }
 
@@ -2293,12 +2294,18 @@ export class Session {
       }
       const previewControlTarget = (resolved, gesture) => {
         const item = resolved.item
+        const drag = gesture === 'drag'
         const label =
           (cfg.dryRun ? '预演：' : '仅标注：') +
           describe({ name: gesture }) +
           (item?.number ? ' #' + item.number : '') +
-          (item?.name ? ' ' + item.name : '')
-        const markAction = {
+          (drag ? ' ' + resolved.label : item?.name ? ' ' + item.name : '')
+        const markAction = drag ? {
+          name: 'arrow',
+          x: resolved.action.x, y: resolved.action.y,
+          x2: resolved.action.x2, y2: resolved.action.y2,
+          color: 'blue', label, preview: true,
+        } : {
           name: 'mark',
           shape: 'box',
           x: resolved.action.x,
@@ -2317,7 +2324,7 @@ export class Session {
         task.history.push(resolved.action)
         task.pending.shift()
         const prefix = cfg.dryRun ? '预演完成（未执行真实输入）：' : '仅标注模式（未执行真实输入）：已高亮目标 '
-        const targetText =
+        const targetText = drag ? resolved.label :
           (item?.number ? '#' + item.number + ' ' : '') + (item?.name || describe(resolved.action))
         const msg = prefix + targetText.trim()
         if (task.pending.length === 1 && task.pending[0].name === 'done') {
@@ -2325,6 +2332,7 @@ export class Session {
         }
       }
       const byName = a.name === 'locate' && cfg.desktop && cfg.localAx && (task.resolveTarget || this.host.resolveControlName)
+      if (a.name === 'locate' && task.resolveTarget && !byName) throw Error('请开启本地控件读取并结束当前任务')
       if (a.name === 'controlNumber' || byName) {
         task.skipMemory = true
         if (!cfg.desktop || (!byName && !this.host.resolveControlNumber)) {
@@ -2342,6 +2350,9 @@ export class Session {
           this.controller = this.task = null
           return
         }
+        if (task.resolveTarget && a.gesture === 'drag' &&
+            (resolved.action?.name !== 'drag' || typeof resolved.verify !== 'function' || !resolved.axContext?.active))
+          throw Error('无障碍目标绑定已失效')
         // Marks borrow coordinates only. The controller keeps its binding for the next command.
         if (a.gesture !== 'mark') {
           if (cfg.guide || cfg.dryRun) {
@@ -2759,7 +2770,7 @@ export class Session {
           const current = await untilAbort(this.host.revalidatePlan(a, task, signal), signal)
           signal.throwIfAborted()
           if (!current) throw new StalePlan('revalidation')
-        } else if (axClick && task.local && typeof task.localVerify === 'function') {
+        } else if ((axClick || a.name === 'drag') && task.local && typeof task.localVerify === 'function') {
           assertFocus()
           this.host.clearPreview?.()
           await untilAbort(task.localVerify(a, signal), signal)
@@ -2917,6 +2928,11 @@ export class Session {
           checkProtected: (pt) => ctx.hitsProtected(pt),
           checkProtectedDrag: (start, end) => ctx.hitsProtectedDrag(start, end),
         }
+      }
+      if (a.name === 'drag' && task.resolveTarget) {
+        if (protectedHit || !task.axContext?.active || typeof task.localVerify !== 'function')
+          throw Error('无障碍目标绑定已失效')
+        verifyAx = { ...verifyAx, verifyDrag: task.localVerify }
       }
       const stepRecord = task.activity.dispatch(a.name)
       if (a.name === 'wait') await delay(a.ms, signal)
