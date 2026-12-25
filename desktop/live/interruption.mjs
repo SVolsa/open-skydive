@@ -2,7 +2,7 @@ import { goalCorrection, newTask } from '../../src/session.mjs'
 import { questionKind } from '../../src/paused-questions.mjs'
 import { isSensitiveLabel } from '../../src/safety-floor.mjs'
 import { containsSecretOrSensitive } from '../../src/workflows.mjs'
-import { voiceLabel } from '../voice-intent.mjs'
+import { localControl, voiceLabel } from '../voice-intent.mjs'
 import { LiveFollowUpGuard } from './follow-up.mjs'
 import { isLiveInput } from './tools.mjs'
 
@@ -24,6 +24,21 @@ export function target(text) {
   return text.trim().toLowerCase().replace(/[.!。！]+$/, '')
     .replace(/^(?:(?:use|choose|select|pick|click)\s+|点击|选择|[改换][成为用])/, '')
     .replace(/\s+instead$/, '').replace(/^["“]|["”]$/g, '').trim()
+}
+
+// "Use Active instead. Continue." can arrive as one transcript. Only
+// split a named selection from a separate, explicit continuation clause.
+function selectionToResume(text) {
+  if (text.length > 200) return
+  const parts = /^([^,.!?，。！？;；]+)[,.!，。！;；]\s*(.+)$/.exec(text)
+  if (!parts || !continuation.test(parts[2])) return
+  const edit = parts[1].trim()
+  if (!/^(?:(?:use|choose|select|pick|click)\s+.+\s+instead|[改换][成为用].+)$/i.test(edit)) return
+  const label = target(edit)
+  if (questionKind(edit) || questionKind(label) || localControl(label) || continuation.test(label)) return
+  const click = 'Click ' + label
+  // A stripped prefix or suffix can hide a control word ("the Continue button").
+  if (voiceLabel(click)?.label === label && explicitRequest(click)) return summary(edit)
 }
 
 function explicitRequest(text) {
@@ -81,7 +96,7 @@ export class LiveGoal {
     this.confirmedTarget = null
   }
 
-  hear(text, handlers) {
+  hear(text, handlers, { final = false } = {}) {
     text = text.trim()
     if (this.paused) {
       this.readyToContinue = false
@@ -91,7 +106,12 @@ export class LiveGoal {
         this.goal = summary(replacement[1])
         return true
       }
-      if (!continuation.test(text)) {
+      const correction = selectionToResume(text)
+      if (correction) {
+        this.revision = correction
+        // An unmarked Gemini fragment may still end in a question.
+        if (!final) return false
+      } else if (!continuation.test(text)) {
         const edit = goalCorrection(text)
         const selection = (edit ?? text).replace(/^(?:等一下|等等|慢着)[\s,，.。!！:：…]*/, '')
         if (/^[改换][成为用]/.test(selection)) {

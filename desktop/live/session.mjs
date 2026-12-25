@@ -644,7 +644,7 @@ export class LiveSession {
     if (!text.trim()) return
     goal.awaitingSpeech = false
     const revision = goal.revision
-    if (goal.hear(text, this.handlers)) {
+    if (goal.hear(text, this.handlers, { final: finished === true })) {
       this.#followUp = new LiveFollowUpGuard()
       this.#advanceTurn()
       this.handlers.onFreshFrame?.()
