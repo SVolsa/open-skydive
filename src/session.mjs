@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖计划动作、用户审批与主进程焦点采样。
  * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主。
- * [POS]: 仅在桌面双击的第二次按下时复核焦点交接。
+ * [POS]: 复核桌面焦点交接。区分面板起点和未知焦点。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
@@ -2504,13 +2504,15 @@ export class Session {
       const startFocusEpoch = task.focusEpoch ?? 0
       if (focus !== undefined) task.lastObservedFocus = focus
       let reuseApproval = false
-      const assertFocus = (desktopFocus) => {
+      const assertFocus = (handoff) => {
         if (task.flow?.hold) throw Error('指令未确认，已暂停操作')
         // 第二次按下前只接受直接接焦，或中间只有一段已确认的空前台。
         // 第一次按下仍使用常规检查，任何更早的焦点变化都会撤销审批。
         const desktopTransition = task.focusEpoch === startFocusEpoch + 1 ||
           (task.focusEpoch === startFocusEpoch + 2 && task.emptyForegroundEpoch === startFocusEpoch + 1)
-        if (desktopFocus && focus != null && desktopFocus !== focus && a.name === 'doubleClick' &&
+        const desktopFocus = handoff?.id
+        const knownStart = focus != null || (focus === null && handoff?.panelOnly && task.focusEpoch === startFocusEpoch + 1)
+        if (desktopFocus && knownStart && desktopFocus !== focus && a.name === 'doubleClick' &&
             !reuseApproval && !task.external && !task.workflow && !task.live && !task.pending.some(isInput) &&
             desktopTransition && task.lastObservedFocus === desktopFocus &&
             this.host.focusToken?.() === desktopFocus) return

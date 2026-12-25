@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖平台驱动、显示器与面板的实时状态。
  * [OUTPUT]: 向主进程报告焦点采样并校验每次输入。
- * [POS]: 在 Session 审批和原生输入之间复核落点。
+ * [POS]: 核对面板起点和桌面落点，确认第二次按下的焦点交接。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { delay, describe, isAxClick, ocrTarget, toPoint, tween, visibleOnly } from '../src/actions.mjs'
@@ -268,6 +268,7 @@ export class Control {
     this.lastBorrowMetrics = null
     this.reviewTargets = new WeakMap()
     this.desktopTargets = new WeakMap()
+    this.unknownFocusSeq = 0
     this.abortController = new AbortController()
     const open = adapter ?? (this.dryRun
       ? createDryRunDriver
@@ -373,6 +374,7 @@ export class Control {
     const { panel, external: id, noForeground } = this.focusState()
     if (this.capabilities.focusTracking && !panel) {
       if (id) this.target = id
+      else if (!noForeground) this.unknownFocusSeq++
       this.events.focus?.(id, noForeground)
     }
     const wheel = current?.wheel || (Number.isFinite(current?.wheelSeq) && current.wheelSeq !== prior?.wheelSeq)
@@ -560,8 +562,15 @@ export class Control {
     const target = this.assertDisplay()
     const point = toPoint(a, this.area)
     if (target && contains(target.bounds, point)) this.reviewTargets.set(a, target)
-    if (this.os === 'win32' && a.name === 'doubleClick' && !a.messageReview && this.driver.desktopTargetAt)
-      this.desktopTargets.set(a, this.driver.desktopTargetAt(point))
+    if (this.os === 'win32' && a.name === 'doubleClick' && !a.messageReview && this.driver.desktopTargetAt) {
+      const hit = this.driver.desktopTargetAt(point)
+      if (hit) {
+        // 只有原生窗口句柄匹配本面板，才可证明空起点的来源。
+        const panelOnly = this.target === null && !!this.driver.focusState &&
+          !!this.panel.getNativeWindowHandle && this.focusState().panel === true
+        this.desktopTargets.set(a, { ...hit, panelOnly, unknownFocusSeq: this.unknownFocusSeq })
+      }
+    }
   }
 
   assertDisplay(expected, keyboard = false) {
@@ -939,9 +948,15 @@ export class Control {
               const hit = this.driver.desktopTargetAt()
               if (!hit || hit.id !== desktop.id || hit.list !== desktop.list || hit.x !== desktop.x || hit.y !== desktop.y)
                 throw Error('目标已变化，请重新下令')
-              // Press one must pass the ordinary focus check. Only press two
-              // can present a freshly focused desktop to the session.
-              assertFocus?.(undefined, count === 2 && hit.focused ? hit.id : undefined)
+              if (count === 1 && this.focusToken() === null && !desktop.panelOnly)
+                throw Error('无法确认目标窗口，已取消输入')
+              if (desktop.panelOnly && (this.unknownFocusSeq !== desktop.unknownFocusSeq ||
+                  (count === 1 && (this.target !== null || !this.focusState().panel)) ||
+                  (count === 2 && !hit.focused)))
+                throw Error('无法确认目标窗口，已取消输入')
+              // 首次按下仍走普通检查。第二次只提交已获焦的同一桌面列表。
+              const handoff = count === 2 && hit.focused ? { id: hit.id, panelOnly: desktop.panelOnly } : undefined
+              assertFocus?.(undefined, handoff)
             } else if (activatedOwner) {
               if (this.driver.foreground() !== activatedOwner) throw Error('无法确认目标窗口，已取消输入')
             } else {
