@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 接收会话状态、语言设置与用户操作。
+ * [OUTPUT]: 渲染控制面板并向宿主发送操作请求。
+ * [POS]: 根据暂停原因区分只读窗口复查、引导和普通任务。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 import { installStudio } from './studio.mjs'
 import { codexEffortFor, DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 import { inspectApiKey, isLoopbackUrl, providerHost, requiresProviderConfirmation } from '../src/key-detect.mjs'
@@ -648,7 +654,9 @@ function render(state) {
   $('pausedLabel').hidden = $('stopLabel').hidden = !canRevise && !state.followUp
   if (state.followUp) $('status').scrollTop = 0
   const resumeLabel = $('resumeLabel')
-  if (resumeLabel) resumeLabel.textContent = t(walkthroughState?.active ? '继续引导' : '继续执行')
+  if (resumeLabel) resumeLabel.textContent = t(
+    state.desktopRecheck ? '仅复查窗口' : walkthroughState?.active ? '继续引导' : '继续执行',
+  )
   const disambigCandidates =
     phase === 'paused' && Array.isArray(state.workflowPause?.candidates) && state.workflowPause.candidates.length
       ? state.workflowPause.candidates

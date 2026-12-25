@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 读取锁文件、运行时代码清单和平台依赖。
+ * [OUTPUT]: 生成可分发应用文件列表或目录。
+ * [POS]: 打包入口，包含 Session 使用的前台验证模块。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 // Only the app and modules it loads at runtime belong in a distributable.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -129,6 +135,7 @@ const sources = {
     'activity.mjs',
     'background-browser.mjs',
     'canvas-state.mjs',
+    'desktop-open.mjs',
     'fast.mjs',
     'key-detect.mjs',
     'live-paused.mjs',

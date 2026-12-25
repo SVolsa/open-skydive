@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖平台驱动、显示器与面板的实时状态。
  * [OUTPUT]: 向主进程报告焦点采样并校验每次输入。
- * [POS]: 核对面板起点和桌面落点，确认第二次按下的焦点交接。
+ * [POS]: 复核面板起点与桌面落点，双击与手动复查分开绑定输入序号。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { delay, describe, isAxClick, ocrTarget, toPoint, tween, visibleOnly } from '../src/actions.mjs'
@@ -1023,6 +1023,18 @@ export class Control {
 
         signal.throwIfAborted()
         emitPointer({ state: 'click', x: a.x, y: a.y, button, count: clicks })
+        if (desktop && this.driver.foregroundWindow) {
+          const reader = seq => () => {
+            if (this.closed || this.userInputSeq !== seq) return null
+            const current = this.driver.foregroundWindow(desktop.id)
+            return current?.id === desktop.id ? null : current
+          }
+          return {
+            panelDesktop: desktop.panelOnly ? desktop.id : undefined,
+            readDesktopWindow: reader(borrowSeq),
+            newDesktopReader: () => reader(this.userInputSeq),
+          }
+        }
         return
       } catch (err) {
         emitPointer({ state: 'clear' })

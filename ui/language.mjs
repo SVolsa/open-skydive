@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 读取语言偏好、状态消息和界面文本。
+ * [OUTPUT]: 输出本地化消息和界面标签。
+ * [POS]: 为桌面双击的派发和窗口复查提供对应文案。
+ * [PROTOCOL]: Update this header on change, then check AGENTS.md
+ */
 const requested =
   (typeof location !== 'undefined' ? new URLSearchParams(location.search).get('lang') : '') ||
   (typeof localStorage !== 'undefined' ? localStorage.getItem('language') : '') ||
@@ -375,6 +381,15 @@ const translations = {
   '文字为空、过长或含有控制字符': 'Text is empty, too long or contains control characters.',
   '尚未执行操作，无法确认结果，请检查屏幕': 'No action was taken. Check the screen to confirm the result.',
   '操作已中断，请重新下令': 'Action interrupted. Give a new instruction.',
+  '已发送双击，未确认目标应用已到前台，请检查屏幕': 'Double-click sent. Check the screen. The target app could not be confirmed in the foreground.',
+  '已发送双击，前台窗口已变化，未核实打开的目标': 'Double-click sent. The foreground window changed. The target was not verified.',
+  '已发送双击，未核实打开的目标': 'Double-click sent. The target was not verified.',
+  '已发送双击，仍停留在桌面。可复查窗口，不会再次点击': 'Double-click sent. The desktop is still in front. Rechecking will not click again.',
+  '仅复查窗口': 'Check window only',
+  '正在复查前台窗口，不会再次点击': 'Checking the foreground window without clicking again.',
+  '复查已中断，未再次点击': 'Window check interrupted. No additional click was sent.',
+  '已确认目标应用窗口在前台': 'The target app window is in the foreground.',
+  '已发送双击，已停止后续输入，请检查屏幕': 'Double-click sent. Further input stopped. Check the screen.',
   '未观察到界面变化，无法确认操作结果，请检查屏幕':
     'No visible change detected. Check the screen to confirm the result.',
   请允许使用麦克风并重试: 'Allow microphone access and try again.',
@@ -1456,6 +1471,15 @@ const spanishTranslations = {
   "Text is empty, too long or contains control characters.": "El texto está vacío, es demasiado largo o contiene caracteres de control.",
   "No action was taken. Check the screen to confirm the result.": "No se realizó ninguna acción. Revisa la pantalla para confirmar el resultado.",
   "Action interrupted. Give a new instruction.": "Acción interrumpida. Da una nueva instrucción.",
+  "Double-click sent. Check the screen. The target app could not be confirmed in the foreground.": "Se envió el doble clic. Revisa la pantalla. No se pudo confirmar que la aplicación esté en primer plano.",
+  "Double-click sent. The foreground window changed. The target was not verified.": "Se envió el doble clic. Cambió la ventana en primer plano. No se verificó el destino.",
+  "Double-click sent. The target was not verified.": "Se envió el doble clic. No se verificó el destino.",
+  "Double-click sent. The desktop is still in front. Rechecking will not click again.": "Se envió el doble clic. El escritorio sigue en primer plano. La comprobación no repetirá el clic.",
+  "Check window only": "Solo comprobar ventana",
+  "Checking the foreground window without clicking again.": "Comprobando la ventana en primer plano sin repetir el clic.",
+  "Window check interrupted. No additional click was sent.": "Comprobación interrumpida. No se repitió el clic.",
+  "The target app window is in the foreground.": "La ventana de la aplicación está en primer plano.",
+  "Double-click sent. Further input stopped. Check the screen.": "Se envió el doble clic. Se detuvieron las acciones posteriores. Revisa la pantalla.",
   "No visible change detected. Check the screen to confirm the result.": "No se detectaron cambios visibles. Revisa la pantalla para confirmar el resultado.",
   "Allow microphone access and try again.": "Permite el acceso al micrófono y vuelve a intentarlo.",
   "Microphone": "Micrófono",

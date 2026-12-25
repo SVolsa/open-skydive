@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖计划动作、用户审批与主进程焦点采样。
  * [OUTPUT]: 校验任务授权并将已批准的动作交给宿主。
- * [POS]: 复核桌面焦点交接。区分面板起点和未知焦点。
+ * [POS]: 区分面板起点和未知焦点。复查双击结果时只读前台，不再规划输入。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import {
@@ -39,6 +39,7 @@ import {
 import { containsSecretOrSensitive, isSameFocusOwner, suggestWorkflow } from './workflows.mjs'
 import { PlanningTurn, StalePlan, untilAbort } from './planning-turn.mjs'
 import { changeIntent, explain, localReply, progressOf, questionKind, requestClauses } from './paused-questions.mjs'
+import { desktopAppNames, observeDesktopOpen, unconfirmedOpen } from './desktop-open.mjs'
 import { Activity, TaskBudget } from './activity.mjs'
 import { browserAddress, quickPlan, withdrawnAddress } from './fast.mjs'
 import { normalizeBackgroundSearchRequest, parseBackgroundSearchRequest } from './background-browser.mjs'
@@ -101,6 +102,8 @@ export const defaults = Object.freeze({
   backgroundBrowser: false,
 })
 
+// 把采样函数留在本机会话，禁止写入规划请求、历史和活动日志。
+const desktopChecks = new WeakMap()
 const clicks = new Set(['click', 'doubleClick', 'rightClick'])
 const repeatableNavKeys = new Set(['up', 'down', 'left', 'right', 'pageup', 'pagedown', 'tab', 'shift+tab'])
 const focusShiftKeys = new Set([
@@ -245,7 +248,7 @@ export function goalCorrection(text) {
 }
 
 function canReviseTask(task) {
-  return task && !task.local && !task.external && !task.workflow && !task.backgroundBrowser && !task.live
+  return task && !desktopChecks.has(task) && !task.local && !task.external && !task.workflow && !task.backgroundBrowser && !task.live
 }
 
 // A field check proves what landed, not whether the old ending is still wanted.
@@ -923,6 +926,7 @@ export class Session {
   }
 
   update(phase, text, extra = {}) {
+    if (phase === 'paused' && desktopChecks.has(this.task)) extra.desktopRecheck = true
     if (phase === 'paused' && this.config.reviseGoal && canReviseTask(this.task) && !this.task.walkthrough)
       extra.canRevise = true
     this.task?.activity.change(phase, extra.kind)
@@ -1076,6 +1080,12 @@ export class Session {
   takeOver(reason = '已由你接管', { voiceBargeIn = false } = {}) {
     if (this.task && !voiceBargeIn) this.task.voiceBargeIn = false
     if (!this.controller || !this.task) return false
+    const check = desktopChecks.get(this.task)
+    if (check?.checking) {
+      this.stop('复查已中断，未再次点击', 'takeover')
+      return true
+    }
+    if (check) this.task.pending = []
     // A pointer binding is single-use. Never offer to resume it after takeover.
     if (this.task.pointing) {
       this.stop(reason, 'takeover')
@@ -1136,6 +1146,29 @@ export class Session {
     signal.throwIfAborted()
   }
 
+  // 只读复查不进入 advance，也不恢复先前的计划和输入授权。
+  async #recheckDesktop(task, check) {
+    if (!this.config.desktop || this.config.dryRun || this.config.guide)
+      return this.stop(unconfirmedOpen)
+    const controller = (this.controller = new AbortController())
+    const { signal } = controller
+    check.checking = true
+    task.runId++
+    this.update('running', '正在复查前台窗口，不会再次点击')
+    try {
+      const result = await observeDesktopOpen(check.reader(), check.initial, check.names, signal)
+      signal.throwIfAborted()
+      if (!result.recheck) throw Error(unconfirmedOpen)
+      result.recheck()
+      check.step.outcome = 'verified'
+      this.update('done', '已确认目标应用窗口在前台')
+    } catch {
+      if (signal.aborted) return
+      this.update('error', unconfirmedOpen)
+    }
+    this.controller = this.task = null
+  }
+
   resume() {
     if (this.state.phase !== 'paused' || !this.task) return
     if (this.task.activity?.budget?.blocked) {
@@ -1143,6 +1176,8 @@ export class Session {
       return
     }
     this.cancelAnswer()
+    const check = desktopChecks.get(this.task)
+    if (check) return this.#recheckDesktop(this.task, check)
     this.task.pausedDuring = undefined
     this.task.voiceBargeIn = false
     if (this.task.awaitingRevision) return this.stop('修改未完成，请重新下令')
@@ -2400,6 +2435,8 @@ export class Session {
       }
       if (a.name === 'movePanel' && !cfg.desktop) throw Error('只能在桌面模式下移动控制条')
       if (cfg.guide && !visibleOnly.has(a.name)) throw Error('仅标注模式下不能操作界面，请改用“圈出”或“指出”')
+      if (desktopChecks.has(task) && isInput(a))
+        throw Error('已发送双击，已停止后续输入，请检查屏幕')
       if (!task.local && !task.workflow) checkModelStep(task, a, cfg)
       if (a.name === 'done') {
         await task.turn?.check(a)
@@ -2416,7 +2453,13 @@ export class Session {
             time: performance.now(),
           }
         }
-        const cleanDone = scrubAxText(a.text, task)
+        const desktopCheck = desktopChecks.get(task)
+        if (desktopCheck) {
+          if (!desktopCheck.recheck) throw Error(unconfirmedOpen)
+          desktopCheck.recheck()
+          desktopCheck.step.outcome = 'verified'
+        }
+        const cleanDone = desktopCheck ? '已确认目标应用窗口在前台' : scrubAxText(a.text, task)
         this.remember(task, cleanDone)
         let canSaveWorkflow = false
         if (!task.workflow && task.recordedSteps?.length) {
@@ -2969,6 +3012,7 @@ export class Session {
           throw Error('无障碍目标绑定已失效')
         verifyAx = { ...verifyAx, verifyDrag: task.localVerify }
       }
+      let receipt
       const stepRecord = task.activity.dispatch(a.name)
       if (a.name === 'wait') await delay(a.ms, signal)
       else if (cfg.dryRun && typeof this.host.perform !== 'function' && !visibleOnly.has(a.name)) {
@@ -2992,7 +3036,7 @@ export class Session {
       } else {
         task.dispatch = dispatch
         try {
-          await this.host.perform(
+          receipt = await this.host.perform(
             a,
             cfg,
             dispatch ? AbortSignal.any([signal, dispatch.controller.signal]) : signal,
@@ -3122,6 +3166,21 @@ export class Session {
       task.inputRecoveryAuth = null
       task.dispatchedAction = null
       task.dispatchedFocus = null
+      // 在记录派发并清理恢复状态后等待结果。验证失败不得重放已经发出的输入。
+      if (receipt?.readDesktopWindow && cfg.desktop && !cfg.dryRun && a.name === 'doubleClick' &&
+          !task.flow && !task.live && !task.workflow && !task.external && !task.revisions &&
+          task.history.length === 1 && !task.pending.some(isInput)) {
+        const names = desktopAppNames(task.goal)
+        if (names || (task.local && task.pending[0]?.name === 'done')) {
+          const initial = focus === null ? receipt.panelDesktop : focus
+          if (names) desktopChecks.set(task, { step: stepRecord, initial, names, reader: receipt.newDesktopReader })
+          const result = await observeDesktopOpen(receipt.readDesktopWindow, initial, names, signal)
+          signal.throwIfAborted()
+          if (result.waiting) return this.takeOver('已发送双击，仍停留在桌面。可复查窗口，不会再次点击')
+          if (result.recheck) desktopChecks.get(task).recheck = result.recheck
+          else task.pending[0] = { name: 'done', text: result.message }
+        }
+      }
       // Keep only risk flags across clicks, scrolling and cursor movement. A failed
       // or rejected action must never clear the pending draft or count as a send.
       if (explicitPolicy === 'turbo') {

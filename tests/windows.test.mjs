@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 使用模拟 Win32 API 和 Windows 驱动。
  * [OUTPUT]: 验证原生焦点、窗口归属和输入事件。
- * [POS]: 区分空前台与无法确认归属的窗口。
+ * [POS]: 区分空前台、未知窗口、已审批桌面和应用窗口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 // All event delivery is captured by this fake user32 implementation, including
@@ -189,6 +189,34 @@ function fixture({
   const driver = openWindows({ screen: monitor }, display, api, () => env.clock)
   return { env, monitor, driver, api }
 }
+
+test('Windows foreground evidence rejects shell, owned dialogs, hidden and unstable windows', () => {
+  const { api, env, driver } = fixture()
+  api.visible = () => true
+  api.minimized = () => false
+  api.windowOwner = () => 0n
+  api.className = () => 'MainWindow'
+  api.processName = () => 'Example'
+  assert.deepEqual(driver.foregroundWindow(), { id: '5:' + env.pid, name: 'Example' })
+  for (const [key, value] of [
+    ['visible', false], ['minimized', true], ['windowOwner', 7n],
+    ['className', 'Progman'], ['className', 'WorkerW'], ['className', '#32770'],
+    ['className', ''], ['processName', undefined], ['owner', process.pid],
+  ]) {
+    const prev = api[key]
+    api[key] = () => value
+    assert.equal(driver.foregroundWindow(), null, key)
+    api[key] = prev
+  }
+  api.className = () => 'Progman'
+  assert.deepEqual(driver.foregroundWindow('5:' + env.pid), { desktop: true })
+  assert.equal(driver.foregroundWindow('6:' + env.pid), null)
+  api.className = () => 'MainWindow'
+  api.processName = () => { env.active = 7n; return 'Example' }
+  assert.equal(driver.foregroundWindow(), null)
+  driver.close()
+  assert.equal(driver.foregroundWindow(), null)
+})
 
 test('Windows identifies only desktop icon lists owned by the shell at the physical point', () => {
   const { driver, api, env } = fixture()

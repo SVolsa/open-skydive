@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 使用模拟桌面驱动与真实 Session、Control。
  * [OUTPUT]: 验证审批、焦点切换和实际派发的按键序列。
- * [POS]: 覆盖面板起点、桌面双击和跨窗口输入保护。
+ * [POS]: 覆盖面板起点、桌面双击、窗口结果、只读复查和跨窗口输入保护。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import test from 'node:test'
@@ -278,13 +278,14 @@ test('Control enforces panel occlusion, region bounds, guide mode, and restores 
 
 // The desktop is visible beside an active app. Press one can activate
 // Explorer's icon list while the rest of the double-click is still pending.
-async function desktopDoubleClick(t, scenario) {
-  let session, presses = 0
+async function desktopDoubleClick(t, scenario, { goal, foregroundWindow, local = false, start, after } = {}) {
+  let session, presses = 0, plans = 0
   const desktop = { id: '20:123', list: '21:123', x: 450, y: 450 }
   const { control, driver, state } = harness(t, {
     os: 'win32',
     callbacks: { focus: (id, noForeground) => session?.observeFocus(id, noForeground) },
     driver: {
+      foregroundWindow,
       desktopTargetAt(point) {
         if (scenario === 'ordinary' || (scenario === 'covered' && presses) ||
             (scenario === 'covered before' && !point)) return null
@@ -347,15 +348,18 @@ async function desktopDoubleClick(t, scenario) {
     focusToken: () => control.focusToken(),
     preview: (a) => control.rememberTarget(a),
     plan(task) {
+      plans++
       task.observe({ hash: 'frame-' + task.rounds })
-      return task.rounds === 1 ? [{ name: 'doubleClick', x: 300, y: 300 }] : [{ name: 'done', text: 'OK' }]
+      return task.rounds === 1 || scenario === 'repeat' ? [{ name: 'doubleClick', x: 300, y: 300 }] : [{ name: 'done', text: 'OK' }]
     },
     perform: (...args) => control.perform(...args),
   }, () => {}, { countdownMs: 0 })
   session.config = { ...defaults, desktop: true, mode: 'vision', askPolicy: 'always', countdown: false, brain: 'single' }
+  start?.(session)
+  if (local) session.config.mode = 'local'
   const work = scenario === 'external'
     ? session.submitActions([{ name: 'doubleClick', x: 300, y: 300 }])
-    : session.submit('Open the desktop shortcut')
+    : session.submit(goal ?? 'Open the desktop shortcut')
   await flush()
   assert.equal(session.state.phase, 'review', session.state.text)
   if (scenario === 'initial panel lost') state.panelFocused = false
@@ -375,15 +379,19 @@ async function desktopDoubleClick(t, scenario) {
   if (scenario === 'panel') state.panelFocused = true
   session.review(session.state.id, true)
   await work
+  await after?.(session, control)
   const buttons = state.events.filter(([kind]) => kind === 'button').map(([, , down]) => down)
-  return { buttons, phase: session.state.phase, text: session.state.text }
+  return { buttons, plans, phase: session.state.phase, text: session.state.text }
 }
 
 test('Windows initial panel can hand off to the exact reviewed desktop with no prior external focus', async (t) => {
   for (const scenario of ['initial panel direct', 'initial panel empty']) {
-    const result = await desktopDoubleClick(t, scenario)
+    const result = await desktopDoubleClick(t, scenario, {
+      goal: 'Launch Example.exe', foregroundWindow: () => ({ id: '31:999', name: 'Example' }),
+    })
     assert.deepEqual(result.buttons, [true, false, true, false], scenario)
     assert.equal(result.phase, 'done', result.text)
+    assert.equal(result.text, '已确认目标应用窗口在前台')
   }
 })
 
@@ -393,6 +401,106 @@ test('Windows initial panel never authorizes unknown origin, lost panel, unknown
     assert.deepEqual(result.buttons, ['unknown gap', 'detour', 'unresolved'].includes(suffix) ? [true, false] : [], suffix)
     assert.equal(result.phase, 'error', suffix)
   }
+})
+
+test('Windows desktop open does not mistake an icon highlight or unrelated window for success', async (t) => {
+  for (const sample of [null, { id: '20:123', name: 'Weixin' }, { id: '30:456', name: 'WrongApp' }]) {
+    const result = await desktopDoubleClick(t, 'desktop', {
+      goal: '打开微信', foregroundWindow: () => sample,
+    })
+    assert.deepEqual(result.buttons, [true, false, true, false])
+    assert.equal(result.phase, 'error', result.text)
+    assert.match(result.text, /未确认目标应用/)
+  }
+})
+
+test('Windows desktop open accepts a stable matching app and rechecks it after planning', async (t) => {
+  for (const changed of [false, true]) {
+    let reads = 0
+    const result = await desktopDoubleClick(t, 'gap', {
+      goal: '打开微信',
+      foregroundWindow: () => ({ id: '30:456', name: ++reads > 3 && changed ? 'Other' : 'Weixin' }),
+    })
+    assert.equal(result.phase, changed ? 'error' : 'done', result.text)
+    assert.ok(reads >= 4)
+    if (!changed) assert.equal(result.text, '已确认目标应用窗口在前台')
+    assert.deepEqual(result.buttons, [true, false, true, false])
+  }
+})
+
+test('Windows stops a second proposed launch before requesting another press', async (t) => {
+  const result = await desktopDoubleClick(t, 'repeat', {
+    goal: 'Open Chrome', foregroundWindow: () => ({ id: '30:456', name: 'Chrome' }),
+  })
+  assert.equal(result.phase, 'error', result.text)
+  assert.match(result.text, /已停止后续输入/)
+  assert.deepEqual(result.buttons, [true, false, true, false])
+})
+
+test('Only a desktop timeout offers a local recheck. Resume cannot dispatch or plan again', async t => {
+  let sample = { desktop: true }
+  const result = await desktopDoubleClick(t, 'desktop', {
+    goal: '打开微信', foregroundWindow: () => sample,
+    async after(session, control) {
+      assert.equal(session.state.phase, 'paused')
+      assert.equal(session.state.desktopRecheck, true)
+      assert.equal(session.state.canRevise, undefined)
+      assert.equal(session.state.report.timeline.at(-1).outcome, 'executed')
+      assert.deepEqual(session.task.pending, [])
+      control.userInputSeq++
+      sample = { id: '30:456', name: 'Weixin' }
+      const work = session.submit('继续')
+      assert.equal(session.state.phase, 'running')
+      session.resume()
+      await work
+      assert.equal(session.state.report.timeline.at(-1).outcome, 'verified')
+      assert.equal(session.task, null)
+    },
+  })
+  assert.equal(result.phase, 'done', result.text)
+  assert.equal(result.plans, 1)
+  assert.deepEqual(result.buttons, [true, false, true, false])
+})
+
+test('Takeover during launch only permits inspection. A second interruption, stop or stale sample ends it', async t => {
+  for (const mode of ['stop', 'takeover', 'stale', 'wrong', 'closed']) {
+    let reads = 0, during
+    const result = await desktopDoubleClick(t, 'desktop', {
+      goal: 'Launch Example',
+      start: session => { during = session },
+      foregroundWindow() {
+        if (!reads++) {
+          queueMicrotask(() => during.takeOver())
+          return { desktop: true }
+        }
+        return { id: '30:456', name: mode === 'wrong' || (mode === 'stale' && reads > 4) ? 'Other' : 'Example' }
+      },
+      async after(session, control) {
+        assert.equal(session.state.phase, 'paused')
+        assert.equal(session.state.desktopRecheck, true)
+        if (mode === 'closed') control.close()
+        const work = session.resume()
+        if (mode === 'stop') session.stop()
+        if (mode === 'takeover') session.takeOver()
+        await work
+        await session.resume()
+        assert.equal(session.task, null)
+        assert.equal(session.state.phase, ['stop', 'takeover'].includes(mode) ? 'idle' : 'error', mode)
+        if (mode === 'closed') assert.equal(reads, 1)
+      },
+    })
+    assert.equal(result.plans, 1)
+    assert.deepEqual(result.buttons, [true, false, true, false])
+  }
+})
+
+test('Windows literal desktop double-click reports dispatch without claiming an app opened', async (t) => {
+  const result = await desktopDoubleClick(t, 'desktop', {
+    goal: '双击 300,300', local: true, foregroundWindow: () => ({ id: '30:456', name: 'Explorer' }),
+  })
+  assert.equal(result.phase, 'done', result.text)
+  assert.match(result.text, /已发送双击.*未核实/)
+  assert.doesNotMatch(result.text, /Explorer|30:456|已完成/)
 })
 
 test('Windows finishes the reviewed double-click when the first press focuses the desktop list', async (t) => {

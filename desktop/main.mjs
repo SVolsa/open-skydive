@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 接收 Electron 界面请求及 Control 焦点采样。
  * [OUTPUT]: 连接桌面执行、审批和状态通知。
- * [POS]: 将原生空前台标记交给 Session 复核。
+ * [POS]: 向 Session 传递焦点和已执行桌面双击的采样函数。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { realpathSync } from 'node:fs'
@@ -1457,6 +1457,7 @@ const host = {
         (a.name === 'click' || a.name === 'doubleClick' || (a.name === 'key' && a.key === 'enter'))
       const focusBefore = settle && mayLaunchApp ? focusToken() : null
       const owner = control, task = session.task
+      let receipt
       const perform = observe => owner.perform(a, cfg, signal, (position, desktopFocus) => {
         assertFocus?.(position, desktopFocus)
         observe?.(position)
@@ -1471,7 +1472,7 @@ const host = {
         const epoch = inputEpoch
         const inverse = await trackScroll(owner, a, signal, capture, perform)
         if (inverse && epoch === inputEpoch && task === session.task) task.inverse = inverse
-      } else await perform()
+      } else receipt = await perform()
       if (settle) {
         const settleMs = hasMoreInBatch
           ? a.name === 'click'
@@ -1509,7 +1510,7 @@ const host = {
       }
       if (stream.active) stream.invalidate()
       timing(a.name === 'scroll' ? `scroll(dy=${a.dy ?? 0},dx=${a.dx ?? 0})` : a.name, started)
-      return
+      return receipt
     }
     await request('perform', { action: a, speed: cfg.speed }, signal)
     timing(a.name, started)

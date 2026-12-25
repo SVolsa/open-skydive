@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 通过 Koffi 调用 Win32 输入和窗口 API。
  * [OUTPUT]: 提供 Windows 桌面输入、窗口标识与焦点采样。
- * [POS]: 向 Control 区分空前台和无法识别的窗口。
+ * [POS]: 区分空前台与未知窗口。区分已审批桌面与独立应用窗口。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { createRequire } from 'node:module'
@@ -184,6 +184,7 @@ function user32() {
   const windowFromPoint = lib.func('WindowFromPoint', 'uintptr_t', [point])
   const ancestor = lib.func('uintptr_t GetAncestor(uintptr_t, uint32_t)')
   const getClassName = lib.func('int GetClassNameW(uintptr_t, void *, int)')
+  const getWindow = lib.func('uintptr_t GetWindow(uintptr_t, uint32_t)')
   const rectBuf = Buffer.alloc(16)
   const gui = Buffer.alloc(GUI_THREAD_INFO_SIZE)
   const info = Buffer.alloc(8)
@@ -204,6 +205,9 @@ function user32() {
     rootAt: (pos) => ancestor(windowFromPoint(pos), 2), // GA_ROOT
     shell: lib.func('uintptr_t GetShellWindow()'),
     windowAt: windowFromPoint,
+    visible: lib.func('int IsWindowVisible(uintptr_t)'),
+    minimized: lib.func('int IsIconic(uintptr_t)'),
+    windowOwner: hwnd => getWindow(hwnd, 4), // GW_OWNER
     ancestor,
     className(hwnd) {
       const buf = Buffer.alloc(128)
@@ -412,6 +416,19 @@ export function openWindows({ screen }, display, api = user32(), now = () => per
       const id = String(root) + ':' + pid
       const focused = foreground() === id && api.focus() === BigInt(list)
       return { id, list: String(list) + ':' + pid, x: point.x, y: point.y, focused }
+    },
+    // 进程查询期间窗口可能消失或易主。只认同一个可见的独立前台窗口。
+    foregroundWindow(desktopId) {
+      if (closed) return null
+      const hwnd = api.current()
+      const id = windowId(hwnd)
+      if (!id || !api.visible(hwnd) || api.minimized(hwnd) || api.windowOwner(hwnd)) return null
+      const kind = api.className(hwnd)
+      if (kind === 'Progman' || kind === 'WorkerW')
+        return id === desktopId && foreground() === id ? { desktop: true } : null
+      if (!kind || ['Shell_TrayWnd', 'Shell_SecondaryTrayWnd', '#32770', '#32768'].includes(kind)) return null
+      const name = api.processName(Number(id.split(':')[1]))
+      return name && foreground() === id ? { id, name } : null
     },
     trialWindowAt(pos, id) {
       if (closed) return null
