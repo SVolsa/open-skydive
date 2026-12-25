@@ -286,6 +286,8 @@ for (const provider of ['Gemini', 'OpenAI']) {
   for (const [phrase, goal] of [
     ['Use Active instead. Continue.', 'Click Active'],
     ['改成进行中，继续。', '点击进行中'],
+    ['Switch that to “In Progress”. Please resume!', 'Click In Progress'],
+    ['换为“进行中”，请继续。', '点击进行中'],
   ]) {
     test(provider + ' reviews a correction and resume in one utterance: ' + phrase, async (t) => {
       const fixture = await connect(t, provider)
@@ -317,11 +319,55 @@ for (const provider of ['Gemini', 'OpenAI']) {
     })
   }
 
+  test(provider + ' requires a click for a resumed selection even with a matching goal', async (t) => {
+    const fixture = await connect(t, provider)
+    const { live, propose, events, session } = fixture
+    await propose('original', 'Choose Completed')
+    live.interrupt()
+    await sayFinal(fixture, 'Use Active instead. Continue.')
+    const click = { name: 'click', x: 100, y: 100 }
+    const type = { name: 'type', text: 'Active' }
+    for (const [id, actions] of [
+      ['type', [type]], ['mixed', [click, type]], ['key', [{ name: 'key', key: 'enter' }]],
+      ['send', [{ ...click, messageReview: { recipient: 'Alice', text: 'Hello' } }]],
+      ['done', [{ name: 'done', text: 'done' }]],
+    ]) {
+      await propose(id, 'Click Active', actions)
+      assert.deepEqual(events, ['proposal original', 'silence'], id)
+    }
+    await propose('correct', 'Click Active', [click, { name: 'done', text: 'done' }])
+    assert.equal(session.state.phase, 'review')
+    assert.deepEqual(events, ['proposal original', 'silence', 'proposal correct'])
+  })
+
+  test(provider + ' cannot revive the old target after a questioned correction', async (t) => {
+    for (const phrase of [
+      'Use Active instead. Continue?', 'Use Active instead? Continue.', 'Use Active instead Continue?',
+      '改成进行中？继续。', '改成进行中，继续吗？',
+    ]) {
+      const fixture = await connect(t, provider)
+      const { live, propose, events, say } = fixture
+      await propose('original', 'Choose Completed')
+      live.interrupt()
+      await sayFinal(fixture, phrase)
+      await say('Continue')
+      await propose('old', 'Click Completed')
+      assert.equal(live.status().paused?.unclearIntent, true, phrase)
+      assert.deepEqual(events, ['proposal original', 'silence', '请重新说明目标'])
+      await sayFinal(fixture, 'Use Archived instead. Continue.')
+      await propose('new', 'Click Archived')
+      assert.equal(events.at(-1), 'proposal new')
+    }
+  })
+
   test(provider + ' keeps ambiguous or withdrawn corrections paused even with a resume cue', async (t) => {
     for (const phrase of [
       'Use Active instead. Continue?', 'Use that instead. Continue.', 'Use Active instead. Do not continue.',
       'Use Active instead. Continue. Stop.', 'Use Active and send instead. Continue.',
       'Use which instead. Continue.', 'Use Continue instead. Continue.', 'Use Cancel instead. Continue.',
+      'Use Continue now instead. Continue.',
+      'Use "Active instead. Continue.', '改成“进行中，继续。', 'Use something instead. Continue.',
+      'Use something else instead. Continue.', 'Use nothing instead. Continue.', '改成随便，继续。',
       'Use the Continue button instead. Continue.', '改成哪项，继续。', '改成继续按钮，继续。',
       '改成进行中，继续吗？', '改成那个，继续', '改成删除，继续', '改成进行中，先别继续', '点击继续，继续',
     ]) {
@@ -647,16 +693,55 @@ test('Gemini starts a new utterance after silence without carrying an unfinished
   assert.deepEqual(events, ['proposal old', 'silence', 'proposal fresh'])
 })
 
-test('Gemini accepts a split correction only after the final resume clause', async (t) => {
+test('Gemini waits for the end of a split selection even across another audio block', async (t) => {
+  for (const [prefix, suffix, goal, finished] of [
+    ['Use Active instead. ', 'Continue.', 'Click Active', false],
+    ['改成进行中，', '继续。', '点击进行中'],
+    ['Switch that to Active. Please ', 'resume!', 'Click Active'],
+    ['改成进行中，继续', '吗？', null],
+    ['Use that instead. ', 'Continue.', null],
+  ]) {
+    const { live, commit, socket, propose, events } = await connect(t, 'Gemini')
+    await propose('original', 'Choose Completed')
+    live.interrupt()
+    await commit()
+    const part = (text, finished) => socket.deliver({ serverContent: { inputTranscription: { text, finished } } })
+    await part(prefix, finished)
+    assert.ok(live.status().paused)
+    live.pushAudio(new Float32Array(1600).fill(0.25))
+    await part(suffix, true)
+    if (!goal) {
+      assert.equal(live.status().paused?.unclearIntent, true, prefix)
+      continue
+    }
+    await propose('replacement', goal)
+    assert.deepEqual(events, ['proposal original', 'silence', 'proposal replacement'], prefix)
+  }
+})
+
+test('Gemini does not join an unfinished correction across a new speech onset', async (t) => {
   const { live, commit, socket, propose, events } = await connect(t, 'Gemini')
   await propose('original', 'Choose Completed')
   live.interrupt()
   await commit()
   await socket.deliver({ serverContent: { inputTranscription: { text: 'Use Active instead. ', finished: false } } })
-  assert.ok(live.status().paused)
+  live.pushAudio(new Float32Array(1600))
+  await commit()
   await socket.deliver({ serverContent: { inputTranscription: { text: 'Continue.', finished: true } } })
-  await propose('replacement', 'Click Active')
-  assert.deepEqual(events, ['proposal original', 'silence', 'proposal replacement'])
+  assert.ok(live.status().paused)
+  await propose('premature', 'Click Active')
+  assert.deepEqual(events, ['proposal original', 'silence'])
+})
+
+test('Gemini keeps an interim veto between a selection and Continue', async (t) => {
+  const { live, say, socket, propose } = await connect(t, 'Gemini')
+  await propose('original', 'Choose Completed')
+  live.interrupt()
+  await say('Use Active instead. ')
+  live.pushAudio(new Float32Array(1600).fill(0.25))
+  await socket.deliver({ serverContent: { inputTranscription: { text: 'Do not ', finished: false } } })
+  await socket.deliver({ serverContent: { inputTranscription: { text: 'Continue.', finished: true } } })
+  assert.equal(live.status().paused?.unclearIntent, true)
 })
 
 test('Gemini keeps an unmarked correction for a separate continuation', async (t) => {
@@ -682,6 +767,7 @@ test('Gemini does not resume from a provisional compound correction', async (t) 
     await propose('premature', 'Click Active')
     await part('?', true)
     await propose('question', 'Click Active')
+    assert.equal(live.status().paused?.unclearIntent, true)
     assert.deepEqual(events, ['proposal original', 'silence'])
   }
 })

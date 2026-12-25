@@ -3,7 +3,7 @@ import { questionKind } from '../../src/paused-questions.mjs'
 import { isSensitiveLabel } from '../../src/safety-floor.mjs'
 import { containsSecretOrSensitive } from '../../src/workflows.mjs'
 import { localControl, voiceLabel } from '../voice-intent.mjs'
-import { LiveFollowUpGuard } from './follow-up.mjs'
+import { isIndefiniteTarget, LiveFollowUpGuard } from './follow-up.mjs'
 import { isLiveInput } from './tools.mjs'
 
 export const CONTINUATION_POLICY =
@@ -26,19 +26,25 @@ export function target(text) {
     .replace(/\s+instead$/, '').replace(/^["“]|["”]$/g, '').trim()
 }
 
-// "Use Active instead. Continue." can arrive as one transcript. Only
-// split a named selection from a separate, explicit continuation clause.
-function selectionToResume(text) {
-  if (text.length > 200) return
-  const parts = /^([^,.!?，。！？;；]+)[,.!，。！;；]\s*(.+)$/.exec(text)
-  if (!parts || !continuation.test(parts[2])) return
-  const edit = parts[1].trim()
-  if (!/^(?:(?:use|choose|select|pick|click)\s+.+\s+instead|[改换][成为用].+)$/i.test(edit)) return
-  const label = target(edit)
-  if (questionKind(edit) || questionKind(label) || localControl(label) || continuation.test(label)) return
+// Validate the same selection whether "Continue" arrives separately or not.
+// Undefined is an unrelated request. An empty edit retires the old target.
+function selectionRevision(text) {
+  if (text.length > 200) return ''
+  const change = /^(?:switch|change)\s/i.test(text) ? goalCorrection(text) : undefined
+  const edit = (change ?? text).replace(/[.!。！]$/, '').trim()
+  const selection = /^(?:use|choose|select|pick|click)\s+(.+?)\s+instead\b/i.exec(edit)
+  const raw = change !== undefined ? edit : selection?.[1] ?? /^[改换][成为用](.*)$/.exec(edit)?.[1]
+  if (raw === undefined) return
+  if (selection && selection[0] !== edit) return ''
+  const label = raw.trim().replace(/^"([^"]+)"$|^“([^”]+)”$/, '$1$2').trim()
+  if (!label || questionKind(text) || questionKind(label) || localControl(label)) return ''
+  if (continuation.test(label) || /\bcontinue\b/i.test(label)) return ''
+  if (isIndefiniteTarget(label) || /^(?:something else|other one|none|随便|随意|其它|其他)$/i.test(label)) return ''
   const click = 'Click ' + label
   // A stripped prefix or suffix can hide a control word ("the Continue button").
-  if (voiceLabel(click)?.label === label && explicitRequest(click)) return summary(edit)
+  if (voiceLabel(click)?.label !== label || !explicitRequest(click)) return ''
+  const revision = summary(change ?? text)
+  return target(revision) === label.toLowerCase() ? revision : ''
 }
 
 function explicitRequest(text) {
@@ -62,6 +68,7 @@ export function panelRevision(options) {
 // One spoken request may produce several single-interaction tool calls.
 export class LiveGoal {
   #panelResume = null
+  #selectionOnly = false
 
   constructor() {
     this.clear()
@@ -78,6 +85,11 @@ export class LiveGoal {
     return wasReady
   }
 
+  #revise(text, selectionOnly = false) {
+    this.revision = text
+    this.#selectionOnly = selectionOnly
+  }
+
   clear() {
     this.goal = ''
     this.effects = []
@@ -88,7 +100,7 @@ export class LiveGoal {
     this.pendingSpeech = null
     this.turnEnded = false
     // null keeps the original goal. An empty correction needs a replacement.
-    this.revision = null
+    this.#revise(null)
     this.scope = null
     this.cancelResume()
     this.completed = false
@@ -106,21 +118,20 @@ export class LiveGoal {
         this.goal = summary(replacement[1])
         return true
       }
-      const correction = selectionToResume(text)
-      if (correction) {
-        this.revision = correction
-        // An unmarked Gemini fragment may still end in a question.
-        if (!final) return false
-      } else if (!continuation.test(text)) {
-        const edit = goalCorrection(text)
-        const selection = (edit ?? text).replace(/^(?:等一下|等等|慢着)[\s,，.。!！:：…]*/, '')
-        if (/^[改换][成为用]/.test(selection)) {
-          // A paused selection can be revised with just a control label.
-          this.revision = !questionKind(selection) && voiceLabel('点击' + target(selection)) ? summary(selection) : ''
-        } else if (edit !== undefined && !questionKind(edit)) {
-          this.revision = summary(edit)
+      if (!continuation.test(text)) {
+        const parts = /^([^,.!?，。！？;；]+)([,.!?，。！？;；])\s*(.+)$/.exec(text)
+        const correction = selectionRevision(parts ? parts[1].trim() : text)
+        if (correction === undefined) {
+          const edit = goalCorrection(text)
+          const selection = (edit ?? text).replace(/^(?:等一下|等等|慢着)[\s,，.。!！:：…]*/, '')
+          if (/^[改换][成为用]/.test(selection)) this.#revise(selectionRevision(selection) ?? '', true)
+          else if (edit !== undefined && !questionKind(edit)) this.#revise(summary(edit))
+          return false
         }
-        return false
+        const resume = parts && !/[?？]/.test(parts[2]) && continuation.test(parts[3])
+        this.#revise(parts && !resume ? '' : correction, true)
+        // An unmarked Gemini fragment may still end in a question.
+        if (!correction || !resume || !final) return false
       }
       if (this.uncertain) {
         handlers.onError?.('上次输入结果不确定，请先核对，再下达新指令')
@@ -153,6 +164,10 @@ export class LiveGoal {
     const expected = this.revision ?? this.goal
     const label = target(expected)
     if (!label || label === '[redacted]' || target(entry.goal) !== label) return false
+    if (this.#selectionOnly) {
+      const inputs = entry.actions.filter(isLiveInput)
+      if (inputs.length !== 1 || inputs[0].name !== 'click' || inputs[0].messageReview) return false
+    }
     if (entry.actions.some((a) => a.name === 'type' && a.text.trim().toLowerCase() !== label))
       return false
     this.readyToContinue = false
@@ -189,7 +204,7 @@ export class LiveGoal {
       this.confirmedTarget = this.goal === '[redacted]' ? null : target(summary(entry.goal))
       if (!entry.continuation) return
       if (this.revision) this.goal = this.revision
-      this.revision = null
+      this.#revise(null)
       this.paused = false
       this.completed = true
     }
@@ -245,7 +260,7 @@ export class LiveGoal {
     } finally {
       if (this.#panelResume === resume) this.#panelResume = null
     }
-    if (revision) this.revision = revision
+    if (revision) this.#revise(revision)
     if (!this.hear('Continue', live.handlers)) throw Error('无法继续，请重新说明目标')
     this.awaitingSpeech = false
     if (!send(revision || 'Continue')) {
