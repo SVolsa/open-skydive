@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import { _electron } from 'playwright-core'
+import { observeWorkflowForm } from './workflow-form.mjs'
 import { openPractice } from './launch-practice.mjs'
 import assert from 'node:assert/strict'
 
@@ -119,6 +120,8 @@ try {
   const backdrop = (await create('workspace', { x: 0, y: 0, width: 1440, height: 900 })).page
   const l = await create(live ? 'quotes' : 'schedule', { x: 30, y: 242, width: 676, height: 560 })
   const r = await create(live ? 'decision' : 'studio', { x: 732, y: 242, width: 678, height: 560 })
+  const checkForm = await observeWorkflowForm(r.page, live ? 'savedDraft' : 'agenda')
+  await checkForm(0)
   const caption = async (label, text) => {
     await backdrop.evaluate(
       ([label, text]) => {
@@ -196,6 +199,7 @@ try {
         )
         assert.ok(control, 'Refusing to approve a click outside the draft controls')
         if (control === 'BUTTON') {
+          await checkForm(0)
           const draft = await r.page.evaluate(() =>
             Object.fromEntries(new FormData(document.querySelector('form'))),
           )
@@ -266,7 +270,7 @@ try {
       approvals++
       if (iteration === 29) throw Error('Review loop reached its limit')
     }
-    const saved = await r.page.evaluate(() => JSON.parse(localStorage.getItem('savedDraft')))
+    const saved = await checkForm(1)
     assert.ok(saved && approvals > 2, 'Expected a saved draft and scripted approvals')
     checkQuote(saved)
     assert.match(await r.page.locator('output').innerText(), /saved/i)
@@ -314,7 +318,7 @@ try {
     // Physical input on the fixture preempts the unapproved Save agenda action.
     run('mousemove', '--sync', '749', '545', 'mousedown', '1', 'sleep', '0.12', 'mouseup', '1')
     await verify('paused')
-    assert.equal(await r.page.evaluate(() => localStorage.getItem('agenda')), null)
+    await checkForm(0)
     log('takeover', 'First save did not execute')
     await pause(1100)
     await caption('REVISE', 'Select the evening slot and approve a fresh save.')
@@ -322,7 +326,7 @@ try {
     await approve(/Click/)
     await approve(/Click/)
     await verify('done')
-    const saved = await r.page.evaluate(() => JSON.parse(localStorage.getItem('agenda')))
+    const saved = await checkForm(1)
     assert.deepEqual(saved, { slot: 'evening', title: 'Practical Color Theory' })
     await caption('VERIFIED', 'Evening · Practical Color Theory · Agenda saved locally')
     log('verified', saved)
