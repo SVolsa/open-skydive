@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 接收 Electron 界面请求及 Control 焦点采样。
- * [OUTPUT]: 连接桌面执行、审批和状态通知。
+ * [OUTPUT]: 连接桌面执行、审批和状态通知，管理隔离工作流的启动、停止和清理。
  * [POS]: 将原生空前台标记交给 Session 复核。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */

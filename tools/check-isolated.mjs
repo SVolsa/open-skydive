@@ -8,11 +8,12 @@ import { _electron } from 'playwright-core'
 import { openPractice } from './launch-practice.mjs'
 
 const sample = process.env.SKYDIVE_TEST_WAV
+const executable = process.env.SKYDIVE_TEST_EXECUTABLE
 const home = await mkdtemp(join(tmpdir(), 'isolated-review-'))
 let app
 try {
   app = await _electron.launch({
-    executablePath: createRequire(import.meta.url)('electron'),
+    executablePath: executable || createRequire(import.meta.url)('electron'),
     chromiumSandbox: true,
     env: {
       SKYDIVE_ASR_DIR: process.env.SKYDIVE_ASR_DIR || '',
@@ -30,7 +31,7 @@ try {
       '--disable-gpu',
       '--lang=en-US',
       '--user-data-dir=' + home,
-      '.',
+      ...(executable ? [] : ['.']),
     ],
   })
   const page = await app.firstWindow()
@@ -80,7 +81,7 @@ try {
   await shot('start')
   if (sample) {
     await $('isoVoice').click()
-    await page.waitForFunction(() => !document.querySelector('#isoText').disabled, null, { timeout: 35000 })
+    await page.waitForFunction(() => !document.querySelector('#isoText').disabled, null, { timeout: 70000 })
     if ((await $('isoText').inputValue()) === 'Practical Color Theory')
       throw Error(await $('isoStatus').innerText())
     assert.ok((await $('isoText').inputValue()).length > 0)

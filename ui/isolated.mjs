@@ -246,7 +246,9 @@ export function isolatedPanel({ call, pick, caps, device }) {
     const current = (recording = --sequence)
     controls()
     status(pick('Preparing microphone…', '正在准备麦克风…', 'Preparando el micrófono…'))
-    timer = setTimeout(() => stopVoice(failure), 30000)
+    // Loading a cold speech pack can take most of the preparation window.
+    // The main process starts its own listening timeout only once ASR is ready.
+    timer = setTimeout(() => stopVoice(failure), 45000)
     const ok = await call('voiceTest', { id: current }).catch(() => false)
     if (current === recording && ok !== true) stopVoice(failure)
   }
@@ -254,6 +256,8 @@ export function isolatedPanel({ call, pick, caps, device }) {
     if (!recording || data.id !== recording) return false
     const current = recording
     if (data.ready) {
+      clearTimeout(timer)
+      timer = setTimeout(() => stopVoice(failure), 20000)
       capturing = true
       openMic(16000, {
         deviceId: device(),
