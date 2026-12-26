@@ -2204,7 +2204,9 @@ if (native) {
   document.querySelector('.traffic').hidden = false
   native.listen(event)
   caps = await call('boot', lang)
-  if (caps.isolatedDesktop) isolated = isolatedPanel({ call, pick, caps: caps.isolatedDesktop, device: () => micDeviceId })
+  if (caps.isolatedDesktop?.available) {
+    isolated = isolatedPanel({ call, pick, caps: () => caps.isolatedDesktop, device: () => micDeviceId })
+  }
   speechWarmup = caps.speechWarmup !== false && !caps.speechWarmupDisabledByEnv
   if (caps.speechPack) speechPack = caps.speechPack
   if (caps.speechLanguage) speechLanguage = caps.speechLanguage

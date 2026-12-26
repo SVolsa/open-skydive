@@ -1,6 +1,6 @@
 # Isolated desktop preview
 
-On Linux x64, open the desktop app, enter the practice canvas, then choose **Isolated desktop**. The preview uses two bundled sample windows. It does not open installed applications or save to a real calendar or purchasing system.
+On Linux x64, open the desktop app, enter the practice canvas, then choose **Isolated desktop**. This entry is hidden when the required Linux tools are missing. The preview uses two bundled sample windows. It does not open installed applications or save to a real calendar or purchasing system.
 
 ## Try a run
 
@@ -27,5 +27,3 @@ xvfb-run -a -s "-screen 0 1440x900x24 -nolisten tcp" node tools/check-isolated.m
 ```
 
 The second command drives the panel, verifies both receipts, checks an insufficient budget and tries stale approvals after stopping. Set `SKYDIVE_TEST_EXECUTABLE` to an absolute unpacked binary path to test a Linux build. Set `SKYDIVE_TEST_ZH=1` for Chinese, `SKYDIVE_SCREENSHOTS` for a screenshot directory and both `SKYDIVE_ASR_DIR` and `SKYDIVE_TEST_WAV` for a local speech pack and short speech sample with trailing silence. These checks use local planning. Model responses are stubbed in unit tests.
-
-The [separate X11 check](../tools/isolated-workflow/README.md) exercises the existing native input driver in a disposable display. The integrated preview instead limits input to its sample windows.

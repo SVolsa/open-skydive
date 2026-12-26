@@ -19,7 +19,6 @@ export function isolatedPanel({ call, pick, caps, device }) {
   $('Kind').options[1].text = pick('Compare quotes', '比较报价', 'Comparar ofertas')
   $('PlannerLabel').textContent = pick('Planner', '规划方式', 'Planificador')
   $('Planner').options[0].text = pick('Local · offline', '本地 · 离线', 'Local · sin conexión')
-  $('Planner').options[1].disabled = !caps.codex
   $('LimitLabel').textContent = pick('Action limit', '动作上限', 'Límite de acciones')
   $('SlotLabel').textContent = pick('Time', '时段', 'Horario')
   $('Slot').options[0].text = pick('Evening', '晚场', 'Tarde')
@@ -96,8 +95,10 @@ export function isolatedPanel({ call, pick, caps, device }) {
     token,
     recording,
     timer,
+    stopping = false,
     capturing = false,
-    sequence = 0
+    sequence = 0,
+    revision = 0
   function controls() {
     const agenda = $('Kind').value === 'agenda'
     $('QuantityRow').hidden = agenda
@@ -108,7 +109,7 @@ export function isolatedPanel({ call, pick, caps, device }) {
       ? pick('Cancel', '取消', 'Cancelar')
       : pick('Dictate', '口述', 'Dictar')
     $('Start').hidden = !!id
-    $('Start').disabled = !!recording || !caps.available
+    $('Start').disabled = !!recording || !caps().available
     $('Stop').hidden = !id
     $('Approve').hidden = !token
     const info = agenda
@@ -133,23 +134,38 @@ export function isolatedPanel({ call, pick, caps, device }) {
         : '')
   }
   function reset() {
-    status(caps.available ? '' : messages.failed)
+    status(caps().available ? '' : messages.failed)
     $('Preview').hidden = $('Result').hidden = true
     $('Frame').removeAttribute('src')
     $('Result').textContent = $('Count').textContent = ''
     controls()
   }
-  function update(state) {
+  async function update(state) {
     if (!id || state.id !== id) return
     const { phase, field } = state
+    const active = ['planning', 'running', 'review'].includes(phase)
+    if (stopping && active) return
+    const current = ++revision
+    const ring = $('Preview').querySelector('span')
+    ring.hidden = true
+    token = null
     if (state.image) {
       $('Frame').src = state.image
       $('Preview').hidden = false
     }
-    const ring = $('Preview').querySelector('span')
-    ring.hidden = phase !== 'review'
-    token = phase === 'review' ? state.token : null
-    if (token) {
+    if (phase === 'review') {
+      // Changing src need not replace the previous pixels synchronously.
+      // An old decode must not enable approval after Stop or a new review.
+      controls()
+      try {
+        await $('Frame').decode()
+      } catch {
+        if (current === revision) stop()
+        return
+      }
+      if (current !== revision || !dialog.open) return
+      ring.hidden = false
+      token = state.token
       const box = state.box
       Object.assign(ring.style, {
         left: box.x / 13.6 + '%',
@@ -165,7 +181,8 @@ export function isolatedPanel({ call, pick, caps, device }) {
       status(fields[field] + (details ? ' · ' + details : ''))
     } else status(messages[phase])
     $('Count').textContent = state.used + ' / ' + $('Limit').value + pick(' actions', ' 个动作', ' acciones')
-    if (!['planning', 'running', 'review'].includes(phase)) {
+    if (!active) {
+      stopping = false
       id = null
       if (phase === 'done') {
         $('Result').hidden = false
@@ -177,13 +194,15 @@ export function isolatedPanel({ call, pick, caps, device }) {
     controls()
   }
   const stop = () => {
-    if (!id) return
+    if (!id || stopping) return
+    stopping = true
+    revision++
     token = null
     controls()
     call('isolatedStop', { id }).catch(() => {})
   }
-  $('Start').onclick = async () => {
-    if (id || recording) return
+  $('Start').onclick = async (event) => {
+    if (id || recording || event.detail > 1) return
     if (
       !$('Limit').reportValidity() ||
       !$('Limit').value ||
@@ -216,8 +235,8 @@ export function isolatedPanel({ call, pick, caps, device }) {
     if (!(await call('isolatedStart', input).catch(() => false)))
       update({ id: run, used: 0, phase: 'failed' })
   }
-  $('Approve').onclick = async () => {
-    if (!token || !id) return
+  $('Approve').onclick = async (event) => {
+    if (!token || !id || event.detail > 1) return
     const approval = { id, token }
     token = null
     controls()
@@ -297,6 +316,10 @@ export function isolatedPanel({ call, pick, caps, device }) {
   }
   $('Stop').onclick = stop
   $('Close').onclick = () => dialog.close()
+  dialog.onkeydown = (event) => {
+    if (event.repeat && event.target.tagName === 'BUTTON' && ['Enter', ' '].includes(event.key))
+      event.preventDefault()
+  }
   dialog.onclose = () => {
     stopVoice()
     stop()
@@ -315,6 +338,7 @@ export function isolatedPanel({ call, pick, caps, device }) {
   })
   button.onclick = () => {
     if (!id) {
+      $('Planner').options[1].disabled = !caps().codex
       $('Planner').value = 'local'
       reset()
     }

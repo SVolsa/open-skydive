@@ -73,6 +73,7 @@ try {
   const approve = async (field) => {
     const state = await next('review')
     assert.equal(state.field, field)
+    await $('isoApprove').waitFor({ state: 'visible' })
     if (field === 'save') await shot('review-' + (await $('isoKind').inputValue()))
     await $('isoApprove').click()
     await next('running')
@@ -110,13 +111,28 @@ try {
   await $('isoLimit').fill('4')
   await $('isoStart').click()
   await approve('evening')
+  await $('isoApprove').waitFor({ state: 'visible' })
+  // Hold the next two previews. The old Save image may finish decoding
+  // during a new run, but must never arm either approval.
+  await $('isoFrame').evaluate((frame) => {
+    window.decodes = []
+    frame.decode = () => new Promise((resolve) => window.decodes.push(resolve))
+  })
   await approve('title')
   const stale = await next('review')
+  assert.equal(stale.field, 'save')
+  assert.ok(await $('isoApprove').isHidden())
   await $('isoStop').click()
   await next('stopped')
   await shot('stopped')
   await $('isoStart').click()
-  await next('review')
+  assert.equal((await next('review')).field, 'evening')
+  await page.evaluate(() => window.decodes.shift()())
+  assert.ok(await $('isoApprove').isHidden())
+  await page.evaluate(() => window.decodes.shift()())
+  await $('isoApprove').waitFor({ state: 'visible' })
+  await $('isoApprove').dispatchEvent('click', { detail: 2 })
+  assert.ok(await $('isoApprove').isVisible())
   assert.equal(await page.evaluate((state) => window.sky.call('isolatedApprove', state), stale), false)
   await page.keyboard.press('Escape')
   await next('stopped')

@@ -127,7 +127,9 @@ export function createIsolatedController({ launch, notify, planner, timeout = 18
     child.stdout.on('error', () => stop('failed'))
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk) => {
-      if (closed || result) return
+      if (closed || abort.signal.aborted) return
+      // A second record after a terminal response makes verification ambiguous.
+      if (result) return stop('failed')
       buffer += chunk
       if (buffer.length > 1500000 || processing) return stop('failed')
       if (!buffer.includes('\n')) return

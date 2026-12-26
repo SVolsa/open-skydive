@@ -145,7 +145,7 @@ test('a three-action limit cannot approve Save even if the child asks', async ()
   assert.equal(run.child.writes.length, 3)
 })
 test('a result needs a matching draft, one submit and a clean exit', async () => {
-  for (const variant of ['normal', 'duplicate', 'wrong', 'crash', 'no-verification', 'stop']) {
+  for (const variant of ['normal', 'duplicate', 'wrong', 'crash', 'no-verification', 'stop', 'trailing']) {
     const h = harness(),
       run = h.start()
     for (const [i, used] of [
@@ -170,6 +170,7 @@ test('a result needs a matching draft, one submit and a clean exit', async () =>
           submits: variant === 'duplicate' ? 2 : 1,
           image: 'YQ==',
         })
+      if (variant === 'trailing') await run.send(review(0, 0))
       run.child.emit('close', variant === 'crash' ? 1 : 0)
     }
     assert.equal(h.last().phase, variant === 'normal' ? 'done' : 'unknown', variant)
