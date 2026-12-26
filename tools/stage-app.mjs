@@ -84,6 +84,8 @@ const sources = {
     'isolated-controller.mjs',
     'isolated-launch.mjs',
     'isolated-steps.mjs',
+    'isolated-pages.mjs',
+    'isolated-samples.mjs',
     'isolated-worker.mjs',
     'isolated-package.json',
     'ocr-comparison.mjs',

@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { workflow, goalFor, checkProposal, width, height } from './isolated-steps.mjs'
 
 // The renderer can approve one pending step, never send input to the child.
-export function createIsolatedController({ launch, notify, planner, timeout = 180000 }) {
+export function createIsolatedController({ launch, runPages, notify, planner, timeout = 180000 }) {
   let current
 
   function start(data) {
@@ -12,7 +12,8 @@ export function createIsolatedController({ launch, notify, planner, timeout = 18
     if (typeof data.id !== 'string' || !/^[a-f0-9-]{36}$/.test(data.id)) throw Error('Invalid run ID')
     const plan = task.input.planner === 'codex' ? planner() : null
     if (task.input.planner === 'codex' && !plan) throw Error('Codex is unavailable')
-    const child = launch()
+    const child = runPages ? null : launch()
+    let reviewReply
     const abort = new AbortController()
     const job = (current = { id: data.id, stop, approve })
     const history = []
@@ -33,9 +34,10 @@ export function createIsolatedController({ launch, notify, planner, timeout = 18
       result = { phase: saving ? 'unknown' : phase }
       abort.abort()
       pending = null
-      child.stdin.destroy()
+      reviewReply?.reject(abort.signal.reason)
+      child?.stdin.destroy()
       // Bubblewrap propagates parent death to the disposable PID namespace.
-      child.kill('SIGKILL')
+      child?.kill('SIGKILL')
     }
     function approve(token) {
       if (closed || result || !pending || pending.token !== token) return false
@@ -48,7 +50,9 @@ export function createIsolatedController({ launch, notify, planner, timeout = 18
       if (actions) history.push(...actions)
       saving = task.steps[index].field === 'save'
       used += cost
-      child.stdin.write(JSON.stringify({ approve: index++ }) + '\n')
+      if (child) child.stdin.write(JSON.stringify({ approve: index }) + '\n')
+      else reviewReply.resolve()
+      index++
       publish({ phase: 'running' })
       return true
     }
@@ -120,6 +124,36 @@ export function createIsolatedController({ launch, notify, planner, timeout = 18
         box: msg.box,
       })
     }
+    function finish(code) {
+      closed = true
+      clearTimeout(timer)
+      const stopped = abort.signal.aborted
+      abort.abort()
+      reviewReply?.reject(abort.signal.reason)
+      if (current !== job) return
+      current = null
+      if (!result || (!stopped && code !== 0)) result = { phase: saving ? 'unknown' : 'failed' }
+      publish(result)
+    }
+    if (runPages) {
+      async function review(msg) {
+        abort.signal.throwIfAborted()
+        reviewReply = Promise.withResolvers()
+        // Stop also releases a pending review while the planner is in flight.
+        message(msg).catch(reviewReply.reject)
+        await reviewReply.promise
+        abort.signal.throwIfAborted()
+      }
+      async function run() {
+        const reply = await runPages(task, { review, signal: abort.signal })
+        if (!abort.signal.aborted) await message(reply)
+      }
+      run().then(
+        () => finish(0),
+        () => finish(1),
+      )
+      return true
+    }
     child.stderr.on('error', () => stop('failed'))
     child.stderr.resume()
     child.on('error', () => stop('failed'))
@@ -146,16 +180,7 @@ export function createIsolatedController({ launch, notify, planner, timeout = 18
           processing = false
         })
     })
-    child.once('close', (code) => {
-      closed = true
-      clearTimeout(timer)
-      const stopped = abort.signal.aborted
-      abort.abort()
-      if (current !== job) return
-      current = null
-      if (!result || (!stopped && code !== 0)) result = { phase: saving ? 'unknown' : 'failed' }
-      publish(result)
-    })
+    child.once('close', finish)
     child.stdin.write(JSON.stringify(task.input) + '\n')
     return true
   }

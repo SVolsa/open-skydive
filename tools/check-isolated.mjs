@@ -1,4 +1,4 @@
-// Opt in on Linux with Xvfb, Bubblewrap and the pinned Electron distribution.
+// Exercise the native backend or the opt-in offscreen test mode on Linux.
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { _electron } from 'playwright-core'
 import { openPractice } from './launch-practice.mjs'
 
+const offscreen = ['win32', 'darwin'].includes(process.platform) || process.env.SKYDIVE_TEST_OFFSCREEN === '1'
 const sample = process.env.SKYDIVE_TEST_WAV
 const executable = process.env.SKYDIVE_TEST_EXECUTABLE
 const home = await mkdtemp(join(tmpdir(), 'isolated-review-'))
@@ -16,6 +17,13 @@ try {
     executablePath: executable || createRequire(import.meta.url)('electron'),
     chromiumSandbox: true,
     env: {
+      ...Object.fromEntries(
+        ['SystemRoot', 'WINDIR', 'ComSpec', 'TEMP', 'TMP', 'TMPDIR']
+          .filter((k) => process.env[k])
+          .map((k) => [k, process.env[k]]),
+      ),
+      ...(process.platform === 'win32' ? { USERPROFILE: home, LOCALAPPDATA: home, APPDATA: home } : {}),
+      SKYDIVE_TEST_OFFSCREEN: process.env.SKYDIVE_TEST_OFFSCREEN || '',
       SKYDIVE_ASR_DIR: process.env.SKYDIVE_ASR_DIR || '',
       PATH: process.env.PATH,
       HOME: home,
@@ -27,6 +35,10 @@ try {
     args: [
       ...(sample
         ? ['--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + sample + '%noloop']
+        : []),
+      ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
+      ...(process.env.SKYDIVE_TEST_SCALE
+        ? ['--force-device-scale-factor=' + process.env.SKYDIVE_TEST_SCALE]
         : []),
       '--disable-gpu',
       '--lang=en-US',
@@ -63,11 +75,30 @@ try {
       }
     })
   })
+  const checkPages = async (active) => {
+    if (!offscreen) return
+    const stats = await app.evaluate(async ({ BrowserWindow, session }) => {
+      const samples = BrowserWindow.getAllWindows().filter((w) => w.webContents.isOffscreen())
+      return Promise.all(
+        samples.map(async (win) => {
+          const wc = win.webContents
+          return {
+            hidden: !win.isVisible() && !win.isFocused() && !win.isFocusable(),
+            temporary: wc.session !== session.defaultSession && !wc.session.isPersistent(),
+            noBridge: await wc.executeJavaScript('!window.sky && !window.require && !window.process'),
+          }
+        }),
+      )
+    })
+    assert.equal(stats.length, active ? 2 : 0)
+    for (const entry of stats) assert.deepEqual(entry, { hidden: true, temporary: true, noBridge: true })
+  }
   const next = async (phase) => {
     await page.waitForFunction(() => window.events.length)
     const state = await page.evaluate(() => window.events.shift())
     console.log(state.phase, state.field || '', state.used)
     assert.equal(state.phase, phase)
+    if (phase !== 'running') await checkPages(phase === 'review')
     return state
   }
   const approve = async (field) => {
@@ -136,11 +167,38 @@ try {
   assert.equal(await page.evaluate((state) => window.sky.call('isolatedApprove', state), stale), false)
   await page.keyboard.press('Escape')
   await next('stopped')
+  if (offscreen) {
+    // Losing a window before approval must stop the run without acting on
+    // the host. A fresh run gets an empty, unrelated storage partition.
+    await $('isoFrame').evaluate((frame) => {
+      delete frame.decode
+    })
+    await $('isoStart').click()
+    await next('review')
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const sample = BrowserWindow.getAllWindows().find((w) => w.webContents.isOffscreen())
+      await sample.webContents.executeJavaScript("localStorage.setItem('priorRun', 'present')")
+      sample.destroy()
+    })
+    assert.equal((await next('failed')).used, 0)
+    await $('isoStart').click()
+    await next('review')
+    const markers = await app.evaluate(async ({ BrowserWindow }) =>
+      Promise.all(
+        BrowserWindow.getAllWindows()
+          .filter((w) => w.webContents.isOffscreen())
+          .map((w) => w.webContents.executeJavaScript("localStorage.getItem('priorRun')")),
+      ),
+    )
+    assert.deepEqual(markers, [null, null])
+    await $('isoStop').click()
+    await next('stopped')
+  }
   await $('isoClose').click()
   assert.equal(await $('prompt').inputValue(), 'unsubmitted host text')
   assert.deepEqual(errors, [])
   console.log('Isolated panel OK')
 } finally {
   await app?.close()
-  await rm(home, { recursive: true, force: true })
+  await rm(home, { recursive: true, force: true, maxRetries: 5 })
 }

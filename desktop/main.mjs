@@ -1,13 +1,14 @@
 /**
  * [INPUT]: 接收 Electron 界面请求及 Control 焦点采样。
- * [OUTPUT]: 连接桌面执行、审批和状态通知，管理隔离工作流的启动、停止和清理。
+ * [OUTPUT]: 连接桌面执行、审批和状态通知，管理临时桌面和离屏练习的启动、停止和清理。
  * [POS]: 将原生空前台标记交给 Session 复核。
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import { realpathSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createIsolatedController } from './isolated-controller.mjs'
-import { isolatedAvailable, launchIsolated } from './isolated-launch.mjs'
+import { runIsolatedPages } from './isolated-pages.mjs'
+import { isolatedAvailable, isolatedBackend, launchIsolated } from './isolated-launch.mjs'
 import { maintainWindowsPanel, raiseWindowsPanel } from './windows.mjs'
 import { createWindowsInputVerifier } from './windows-input-verifier.mjs'
 import { delay, isAxClick, visibleOnly } from '../src/actions.mjs'
@@ -238,8 +239,11 @@ const send = (op, value) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', op, value)
 }
 const isolationBin = (!app.isPackaged && process.env.SKYDIVE_XVFB_DIR) || '/usr/bin'
+const isolationMode = isolatedBackend(
+  process.platform, process.arch, !app.isPackaged && process.env.SKYDIVE_TEST_OFFSCREEN === '1',
+)
 const isolated = createIsolatedController({
-  launch: () => launchIsolated({ bin: isolationBin }),
+  ...(isolationMode === 'pages' ? { runPages: runIsolatedPages } : { launch: () => launchIsolated({ bin: isolationBin }) }),
   notify: (state) => send('isolated', state),
   planner: () => nativePlanner('codex', selectModel(config, 'codex')),
 })
@@ -3128,8 +3132,8 @@ function capabilities() {
         : null,
     controlCapabilities: control?.capabilities ?? null,
     displays: listDisplays(screen),
-    isolatedDesktop: process.platform === 'linux' && process.arch === 'x64'
-      ? { available: isolatedAvailable(isolationBin), codex: !!config.codexEnabled }
+    isolatedDesktop: isolationMode
+      ? { mode: isolationMode, available: isolationMode === 'pages' || isolatedAvailable(isolationBin), codex: !!config.codexEnabled }
       : null,
     backgroundBrowser: { supported: true, experimental: true },
     axTree: {

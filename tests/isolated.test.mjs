@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { setImmediate as tick } from 'node:timers/promises'
+import { isolatedBackend } from '../desktop/isolated-launch.mjs'
 import { createIsolatedController } from '../desktop/isolated-controller.mjs'
 import { workflow, checkProposal } from '../desktop/isolated-steps.mjs'
 
@@ -261,4 +262,66 @@ test('a hung process is terminated even if its last message claimed a limit', as
   await tick()
   assert.equal(run.child.kills, 1)
   assert.equal(h.last().phase, 'timeout')
+})
+
+test('Windows and macOS use offscreen pages without probing Linux executables', () => {
+  for (const platform of ['win32', 'darwin']) {
+    for (const arch of ['x64', 'arm64']) assert.equal(isolatedBackend(platform, arch), 'pages')
+  }
+  assert.equal(isolatedBackend('linux', 'x64'), 'desktop')
+  assert.equal(isolatedBackend('linux', 'arm64'), null)
+  assert.equal(isolatedBackend('linux', 'x64', true), 'pages')
+  assert.equal(isolatedBackend('unknown', 'x64'), null)
+})
+
+test('losing an offscreen form never launches another backend or repeats Save', async () => {
+  for (const save of [false, true]) {
+    const events = []
+    let launches = 0
+    const host = createIsolatedController({
+      launch() {
+        launches++
+        throw Error('Unexpected fallback')
+      },
+      async runPages(task, { review: wait }) {
+        if (!save) throw Error('failed to load')
+        for (const [index, used] of [0, 1, 3].entries()) await wait(review(index, used))
+        throw Error('lost result')
+      },
+      notify(state) {
+        events.push(state)
+        if (state.phase === 'review') assert.ok(host.approve(state))
+      },
+    })
+    host.start({ ...agenda, id: randomUUID() })
+    await tick()
+    assert.equal(events.at(-1).phase, save ? 'unknown' : 'failed')
+    assert.equal(events.at(-1).used, save ? 4 : 0)
+    assert.equal(launches, 0)
+    assert.equal(host.active, false)
+  }
+})
+
+test('Stop interrupts an offscreen review and revokes the pending approval', async () => {
+  const events = []
+  let closed = false
+  const host = createIsolatedController({
+    async runPages(task, { review: wait, signal }) {
+      try {
+        await wait(review(0, 0))
+      } finally {
+        closed = signal.aborted
+      }
+    },
+    notify: (state) => events.push(state),
+  })
+  host.start({ ...agenda, id: randomUUID() })
+  await tick()
+  const stale = events.at(-1)
+  assert.equal(stale.phase, 'review')
+  host.stop()
+  await tick()
+  assert.ok(closed)
+  assert.equal(events.at(-1).phase, 'stopped')
+  assert.equal(host.approve(stale), false)
 })

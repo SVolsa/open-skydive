@@ -20,6 +20,7 @@
     "demo": "node tools/demo.mjs",
     "test": "node --test tests/*.test.mjs",
     "test:ui": "node tools/check-ui.mjs",
+    "test:isolated": "node tools/check-isolated.mjs",
     "test:desktop": "node tools/check-desktop.mjs",
     "test:dual-brain": "node tools/check-dual-brain.mjs",
     "test:single-brain": "node tools/check-single-brain.mjs",

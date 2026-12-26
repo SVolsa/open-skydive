@@ -4,16 +4,25 @@ export function isolatedPanel({ call, pick, caps, device }) {
   const $ = (name) => document.getElementById('iso' + name)
   const dialog = document.getElementById('isolated')
   const button = document.getElementById('isolateBtn')
-  const title = pick('Isolated desktop', '隔离桌面', 'Escritorio aislado')
+  const pages = caps().mode === 'pages'
+  const title = pages
+    ? pick('Isolated practice', '隔离练习', 'Práctica aislada')
+    : pick('Isolated desktop', '隔离桌面', 'Escritorio aislado')
   button.hidden = false
   button.querySelector('span').textContent = title
   $('Title').textContent = title
   $('Close').ariaLabel = pick('Close', '关闭', 'Cerrar')
-  $('Note').textContent = pick(
-    'Temporary Linux desktop · Sample files only · The desktop is discarded after each run.',
-    '临时 Linux 桌面 · 仅操作样例文件 · 每次结束后销毁环境',
-    'Escritorio Linux temporal · Solo archivos de ejemplo · Se descarta al terminar.',
-  )
+  $('Note').textContent = pages
+    ? pick(
+        'Temporary offscreen pages · Sample forms only · No system desktop control',
+        '临时离屏页面 · 仅操作内置样例表单 · 不控制系统桌面',
+        'Páginas temporales en segundo plano · Solo formularios de ejemplo · Sin control del escritorio',
+      )
+    : pick(
+        'Temporary Linux desktop · Sample files only · The desktop is discarded after each run.',
+        '临时 Linux 桌面 · 仅操作样例文件 · 每次结束后销毁环境',
+        'Escritorio Linux temporal · Solo archivos de ejemplo · Se descarta al terminar.',
+      )
   $('KindLabel').textContent = pick('Workflow', '任务', 'Tarea')
   $('Kind').options[0].text = pick('Workshop agenda', '安排课程', 'Agenda de taller')
   $('Kind').options[1].text = pick('Compare quotes', '比较报价', 'Comparar ofertas')
@@ -87,6 +96,25 @@ export function isolatedPanel({ call, pick, caps, device }) {
       'Codex 不可用，请检查 CLI 登录和模型。',
       'Comprueba la sesión y el modelo de Codex.',
     ),
+  }
+  if (pages) {
+    messages.starting = pick('Opening sample pages…', '正在打开样例页面…', 'Abriendo páginas de ejemplo…')
+    messages.done = pick(
+      'One save verified. Pages closed.',
+      '已核验一次提交，页面已关闭。',
+      'Envío verificado. Páginas cerradas.',
+    )
+    messages.failed = pick(
+      'Could not run the sample. Check the app installation.',
+      '样例运行失败，请检查应用安装。',
+      'No se pudo ejecutar el ejemplo. Revisa la instalación.',
+    )
+    messages.timeout = pick(
+      'Time limit reached. Pages closed.',
+      '已到时间上限，页面已关闭。',
+      'Tiempo agotado. Páginas cerradas.',
+    )
+    $('Frame').alt = pick('Sample pages', '样例页面预览', 'Páginas de ejemplo')
   }
   const status = (text) => {
     $('Status').textContent = text

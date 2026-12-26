@@ -20,6 +20,12 @@ const runtime = [
 ]
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
+// Select a backend once. A failed desktop launch must never change backends.
+export function isolatedBackend(platform, arch, testPages = false) {
+  if (['win32', 'darwin'].includes(platform) || (platform === 'linux' && testPages)) return 'pages'
+  return platform === 'linux' && arch === 'x64' ? 'desktop' : null
+}
+
 export function isolatedAvailable(bin = '/usr/bin') {
   return (
     process.platform === 'linux' &&
@@ -63,7 +69,8 @@ export function launchIsolated({ electron = process.execPath, bin = '/usr/bin' }
   bind(electron, '/runtime/electron')
   for (const name of runtime) bind(join(dirname(electron), name), '/runtime/' + name)
   bind(join(root, 'desktop', 'isolated-package.json'), app + '/package.json')
-  for (const f of ['isolated-worker.mjs', 'isolated-steps.mjs']) bind(join(root, 'desktop', f), app + '/' + f)
+  for (const f of ['isolated-worker.mjs', 'isolated-steps.mjs', 'isolated-samples.mjs'])
+    bind(join(root, 'desktop', f), app + '/' + f)
   for (const f of files) bind(join(root, 'tools', 'fixtures', f), app + '/fixtures/' + f)
   args.push(
     '--setenv',
