@@ -62,12 +62,14 @@ import {
   validateShortcutMap,
 } from '../src/shortcuts.mjs'
 
+import { isolatedPanel } from './isolated.mjs'
 import { openWindowPreview } from './window-preview.mjs'
 
 const $ = (id) => document.getElementById(id)
 const field = $('prompt')
 const revisionPrefix = pick('Revise: ', '改口：', 'Modificar: ')
 const native = window.sky
+let isolated
 const practiceHint = $('hint').textContent
 let caps = {},
   onSettingsCodexProgress = null,
@@ -317,6 +319,7 @@ function refresh() {
   $('runDemo').disabled = active || micOn
   $('connectLabel').hidden = !native || cfg.mode !== 'local'
   $('guideDesktop').hidden = !native || cfg.desktop
+  $('isolateBtn').disabled = active || micOn || pttState !== 'idle' || globalPttState !== 'idle'
   $('setupVoice').hidden = !native || cfg.desktop || !!caps.voice
   $('hint').textContent = t(
     demo
@@ -1931,7 +1934,7 @@ function event(op, data) {
       const pttId = data?.pttId
       const sampleRate = data?.sampleRate
       if (!native || !pttId || !sampleRate) break
-      if (settingsOpen || !$('launch').hidden || studio.active) {
+      if (isolated?.open || settingsOpen || !$('launch').hidden || studio.active) {
         void call('globalPttEvent', { action: 'cancel', pttId, reason: 'screen-unavailable' }).catch(() => {})
         break
       }
@@ -2027,7 +2030,11 @@ function event(op, data) {
       if (studio.active && micOn) studio.status(t('正在聆听…'))
       refresh()
       break
+    case 'isolated':
+      isolated?.update(data)
+      break
     case 'voiceTest':
+      if (isolated?.voice(data)) break
       launch?.phraseTranscript(data)
       break
     case 'studioTranscript':
@@ -2087,6 +2094,7 @@ function event(op, data) {
       break
     }
     case 'voiceToggle':
+      if (isolated?.open) return
       // A tray reveal can request listening automatically. It never authorizes desktop control.
       if (!$('macBar').hidden) {
         if (!data?.fromTray && !settingsOpen) $('macSpeak').click()
@@ -2196,6 +2204,7 @@ if (native) {
   document.querySelector('.traffic').hidden = false
   native.listen(event)
   caps = await call('boot', lang)
+  if (caps.isolatedDesktop) isolated = isolatedPanel({ call, pick, caps: caps.isolatedDesktop, device: () => micDeviceId })
   speechWarmup = caps.speechWarmup !== false && !caps.speechWarmupDisabledByEnv
   if (caps.speechPack) speechPack = caps.speechPack
   if (caps.speechLanguage) speechLanguage = caps.speechLanguage
@@ -2271,6 +2280,7 @@ if (native) {
   workflows = readLocalWorkflows()
 }
 document.addEventListener('keydown', (e) => {
+  if (isolated?.open) return
   if (recordingShortcutSlot) return
   if (!$('macBar').hidden && !settingsOpen && !e.repeat && !e.isComposing) {
     if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'd') {

@@ -3094,3 +3094,48 @@ body:not(.desktop) #status {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+#isolated {
+  width: min(840px, 94vw);
+  max-height: 92vh;
+  overflow: auto;
+  color: #162940;
+  background: #fff;
+  border: 1px solid #e2e9f3;
+  border-radius: 21px;
+  padding: 22px 26px;
+  box-shadow: 0 18px 80px #0c254635;
+  -webkit-app-region: no-drag;
+}
+#isolated::backdrop { background: #10254566; }
+#isolateBtn i { width: 16px; }
+#isolated h2 { font-size: 21px; margin: 0; }
+.isoHead, .isoBottom, #isoTextRow > div { display: flex; align-items: center; gap: 9px; }
+.isoHead, .isoBottom { justify-content: space-between; }
+#isoClose { font-size: 24px; width: 32px; height: 32px; }
+#isolated p, #isoCount { font-size: 13px; line-height: 1.5; color: #536581; margin: 5px 0 15px; }
+#isoInputs { display: grid; grid-template-columns: 1fr 1fr 0.72fr; gap: 13px; }
+#isoInputs label { font-size: 13px; color: #384c66; font-weight: 600; display: block; }
+#isoTextRow { grid-column: 2 / -1; }
+#isoInputs :is(input,select), #isoVoice {
+  display: block; width: 100%; background: #f5f8fc; border: 1px solid #dae2ed;
+  font-weight: 400; font-size: 14px; border-radius: 9px; color: #132740; padding: 0 10px; height: 38px; margin-top: 5px;
+}
+#isoInputs #isoVoice { width: auto; font-weight: 600; color: var(--blue); }
+#isolated #isoInfo { margin: 13px 0; }
+#isoPreview { position: relative; border: 1px solid #ccd7e5; border-radius: 10px; overflow: hidden; }
+#isoFrame { display: block; width: 100%; aspect-ratio: 1360 / 560; }
+#isoPreview span { position: absolute; outline: 3px solid #1468ff; border-radius: 4px; box-shadow: 0 0 0 5px #fff8; }
+.isoBottom { margin-top: 14px; min-height: 44px; }
+.isoBottom > div { margin-right: auto; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+#isoCount { margin: 0; font-weight: 400; }
+.isoBottom button { height: 38px; background: #175edb; color: white; font-weight: 600; padding: 0 18px; border-radius: 10px; }
+.isoBottom button:enabled:hover { background: #124db5; color: white; }
+#isoStop { background: #ffe9e8; color: #a62228; }
+#isoStop:enabled:hover { background: #ffd3d1; color: #8c0b12; }
+#isoResult { display: block; margin-top: 9px; padding: 12px; background: #e9f8f1; color: #095647; border-radius: 10px; user-select: text; overflow-wrap: anywhere; }
+@media (max-width: 750px) {
+  #isoInputs { grid-template-columns: 1fr 1fr; }
+  #isoTextRow { grid-column: 1 / -1; }
+  footer .shortcuts:has(#isolateBtn:not([hidden])) { gap: 8px; flex-wrap: wrap; }
+}

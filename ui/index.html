@@ -910,11 +910,31 @@
     <div class="row shortcuts">
       <button id="setupVoice" hidden><i data-icon="mic"></i>设置语音</button>
       <button id="guideDesktop" hidden><i data-icon="circle"></i>试试桌面标注</button>
+      <button id="isolateBtn" type="button" hidden><i data-icon="display"></i><span></span></button>
       <button id="workflowsBtn" type="button"><i data-icon="list"></i>工作流</button>
       <button id="more"><i data-icon="tune"></i>设置</button>
     </div>
   </footer>
 </main>
+<dialog id="isolated" aria-labelledby="isoTitle">
+  <div class="isoHead"><h2 id="isoTitle"></h2><button type="button" id="isoClose">×</button></div>
+  <p id="isoNote"></p>
+  <div id="isoInputs">
+    <label><span id="isoKindLabel"></span><select id="isoKind"><option value="agenda"></option><option value="quotes"></option></select></label>
+    <label><span id="isoPlannerLabel"></span><select id="isoPlanner"><option value="local"></option><option value="codex">Codex CLI</option></select></label>
+    <label><span id="isoLimitLabel"></span><input type="number" min="1" max="12" id="isoLimit" value="7"></label>
+    <label id="isoSlotRow"><span id="isoSlotLabel"></span><select id="isoSlot"><option value="evening"></option><option value="morning"></option></select></label>
+    <label id="isoQuantityRow" hidden><span id="isoQuantityLabel"></span><input type="number" min="1" max="8" id="isoQuantity" value="8"></label>
+    <div id="isoTextRow"><label for="isoText" id="isoTextLabel"></label><div><input autocomplete="off" id="isoText" maxlength="96" value="Practical Color Theory"><button id="isoVoice" type="button"></button></div></div>
+  </div>
+  <p id="isoInfo"></p>
+  <div id="isoPreview" hidden><img id="isoFrame" alt=""><span hidden></span></div>
+  <div class="isoBottom">
+    <div><div id="isoStatus" role="status"></div><div id="isoCount"></div></div>
+    <button id="isoStop" hidden></button><button id="isoApprove" hidden></button><button id="isoStart"></button>
+  </div>
+  <output id="isoResult" hidden></output>
+</dialog>
 <script type="module" src="./app.mjs"></script>
 </body>
 </html>

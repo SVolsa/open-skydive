@@ -81,6 +81,11 @@ const sources = {
     'mac-permissions.mjs',
     'macos.mjs',
     'main.mjs',
+    'isolated-controller.mjs',
+    'isolated-launch.mjs',
+    'isolated-steps.mjs',
+    'isolated-worker.mjs',
+    'isolated-package.json',
     'ocr-comparison.mjs',
     'ocr.mjs',
     'openai-realtime.mjs',
@@ -146,6 +151,7 @@ const sources = {
   ui: [
     'activity.mjs',
     'app.mjs',
+    'isolated.mjs',
     'desktop-trial.mjs',
     'launch.mjs',
     'mac-start.mjs',
@@ -173,6 +179,7 @@ const sources = {
     'poster-file.mjs',
     'ptt.mjs',
   ],
+  'tools/fixtures': ['schedule.html', 'studio.html', 'studio.js', 'quotes.html', 'decision.html', 'decision.js'],
   tools: ['voice-install.mjs', 'voice-download.mjs'],
   assets: ['icon.png'],
 }

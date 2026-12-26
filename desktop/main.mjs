@@ -6,6 +6,8 @@
  */
 import { realpathSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { createIsolatedController } from './isolated-controller.mjs'
+import { isolatedAvailable, launchIsolated } from './isolated-launch.mjs'
 import { maintainWindowsPanel, raiseWindowsPanel } from './windows.mjs'
 import { createWindowsInputVerifier } from './windows-input-verifier.mjs'
 import { delay, isAxClick, visibleOnly } from '../src/actions.mjs'
@@ -235,6 +237,13 @@ const executedActions = new WeakMap()
 const send = (op, value) => {
   if (win && !win.isDestroyed()) win.webContents.send('event', op, value)
 }
+const isolationBin = (!app.isPackaged && process.env.SKYDIVE_XVFB_DIR) || '/usr/bin'
+const isolated = createIsolatedController({
+  launch: () => launchIsolated({ bin: isolationBin }),
+  notify: (state) => send('isolated', state),
+  planner: () => nativePlanner('codex', selectModel(config, 'codex')),
+})
+
 function speechResolveOpts() {
   return {
     voicePath: config.voicePath,
@@ -272,7 +281,7 @@ const voiceTest = createVoiceTest({
   speech,
   audio,
   send,
-  busy: () => testingMic || mic || ptt.isActive() || control || pendingPortal || session.controller,
+  busy: () => testingMic || mic || ptt.isActive() || control || pendingPortal || session.controller || isolated.active,
   allowMic: () => process.platform !== 'darwin' || systemPreferences.askForMediaAccess('microphone'),
   getConfig: () => {
     const cfg = activeSpeechConfig(session.config.speed)
@@ -2436,6 +2445,7 @@ function supersedeSpeech({ pause = false } = {}) {
 }
 
 function dispose({ keepSpeech = false } = {}) {
+  isolated.stop()
   layouts?.close()
   layouts = null
   disableDictation()
@@ -2744,6 +2754,7 @@ function makeStudio(surface) {
 }
 
 async function configure(options, notify = true) {
+  isolated.stop()
   const settings = configureExecution(options, config, deciders, app.isPackaged)
   const { region } = settings
   const targetDisplay = settings.desktop
@@ -2870,6 +2881,7 @@ async function configure(options, notify = true) {
 }
 
 async function startMic(options = false) {
+  if (isolated.active) throw Error('Stop the isolated desktop first')
   selection?.close()
   endDemo()
   if (session.config.mode === 'qwen-live') throw Error('请在实时会话中选择麦克风输入')
@@ -3116,6 +3128,9 @@ function capabilities() {
         : null,
     controlCapabilities: control?.capabilities ?? null,
     displays: listDisplays(screen),
+    isolatedDesktop: process.platform === 'linux' && process.arch === 'x64'
+      ? { available: isolatedAvailable(isolationBin), codex: !!config.codexEnabled }
+      : null,
     backgroundBrowser: { supported: true, experimental: true },
     axTree: {
       supported: axSupported,
@@ -3241,6 +3256,18 @@ function register() {
           trayController?.setLanguage(data)
           if (!speechPrefsInitialized) speechLanguage = data === 'zh' ? 'zh' : 'en'
           return capabilities()
+        case 'isolatedStart':
+          if (control || pendingPortal || selecting || session.config.desktop || session.controller ||
+              audio.inputOwner || mic || testingMic || voiceTest.active || activeLive()?.ready ||
+              !win.isVisible() || win.isMinimized() || trayController?.captureBlocked()) return false
+          return isolated.start(data)
+        case 'isolatedApprove':
+          if (!win.isVisible() || win.isMinimized() || trayController?.captureBlocked()) return false
+          return isolated.approve(data)
+        case 'isolatedStop':
+          if (!data?.id) return false
+          isolated.stop(data.id)
+          return true
         case 'expand':
           if (standby) makeStudio()
           break
@@ -3786,6 +3813,7 @@ function register() {
           mark({ name: 'clear' })
           break
         case 'stop':
+          isolated.stop()
           endWindowShare()
           pendingPortal?.abort()
           controlNumbers.invalidate('stopped')
@@ -4102,6 +4130,7 @@ else app.whenReady().then(async () => {
     },
   })
   function triggerEmergencyStop(reason = 'emergency-stop') {
+    isolated.stop()
     controlNumbers.invalidate('stopped')
     pendingPortal?.abort()
     void globalPttController?.cancel(reason)
@@ -4226,7 +4255,9 @@ else app.whenReady().then(async () => {
       trayController.quit()
     }
   })
+  win.webContents.on('did-start-loading', () => isolated.stop())
   win.webContents.on('render-process-gone', () => {
+    isolated.stop()
     trayController.markQuitting()
     app.quit()
   })
@@ -4240,12 +4271,14 @@ else app.whenReady().then(async () => {
     if (recordingShortcuts) setShortcutRecording(false)
   })
   win.on('hide', () => {
+    isolated.stop()
     if (recordingShortcuts) setShortcutRecording(false)
     voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-hide')
     if (!mic) speech.close()
   })
   win.on('minimize', () => {
+    isolated.stop()
     voiceTest.stop(undefined, { cancelled: true })
     stopSpeaking('window-minimize')
     if (!mic) speech.close()
@@ -4346,6 +4379,7 @@ else app.whenReady().then(async () => {
   updater.startSchedule()
 })
 app.on('before-quit', () => {
+  isolated.stop()
   trayController?.markQuitting()
 })
 app.on('window-all-closed', () => app.quit())

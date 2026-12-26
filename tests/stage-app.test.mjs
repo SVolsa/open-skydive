@@ -33,6 +33,15 @@ test('the desktop package includes all local imports of the app and workers', as
   for (const path of Object.keys(metafile.inputs))
     assert.ok(files.has(normalize(path)), 'Missing from desktop package: ' + path)
   for (const extra of [
+    'desktop/isolated-worker.mjs',
+    'desktop/isolated-package.json',
+    'ui/isolated.mjs',
+    'tools/fixtures/studio.html',
+    'tools/fixtures/studio.js',
+    'tools/fixtures/schedule.html',
+    'tools/fixtures/decision.html',
+    'tools/fixtures/decision.js',
+    'tools/fixtures/quotes.html',
     'desktop/ax-macos.mjs',
     'desktop/ax-linux.mjs',
     'desktop/ax-windows.mjs',
