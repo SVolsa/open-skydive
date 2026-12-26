@@ -253,6 +253,7 @@ try {
   }
   startRecord(join(output, mode + '-raw.mp4'))
   await pause(1150)
+  let saved
   if (live) {
     const goal =
       'Compare the quotes for 8 kits. Include the fixed shipping fee. Choose the cheapest that arrives within 2 days and costs at most $400. In Decision Log fill Enter vendor, Enter total and Enter rationale (one line showing quantity x unit cost + fee = total and lead time). Click Save draft, then check the saved result.'
@@ -270,7 +271,7 @@ try {
       approvals++
       if (iteration === 29) throw Error('Review loop reached its limit')
     }
-    const saved = await checkForm(1)
+    saved = await checkForm(1)
     assert.ok(saved && approvals > 2, 'Expected a saved draft and scripted approvals')
     checkQuote(saved)
     assert.match(await r.page.locator('output').innerText(), /saved/i)
@@ -326,7 +327,7 @@ try {
     await approve(/Click/)
     await approve(/Click/)
     await verify('done')
-    const saved = await checkForm(1)
+    saved = await checkForm(1)
     assert.deepEqual(saved, { slot: 'evening', title: 'Practical Color Theory' })
     await caption('VERIFIED', 'Evening · Practical Color Theory · Agenda saved locally')
     log('verified', saved)
@@ -345,6 +346,8 @@ try {
     await pause(2600)
   }
   await stopRecord()
+  // The demo keeps running after the first verified save.
+  assert.deepEqual(await checkForm(1), saved)
   await writeFile(join(output, mode + '-run.json'), JSON.stringify({ report, events }, null, 2) + '\n')
 } finally {
   await stopRecord()

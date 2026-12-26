@@ -41,6 +41,10 @@ try {
         await page.goto(origin + '/' + fixture + '.html')
         const check = await observeWorkflowForm(page, key)
         await check(0)
+        // A stored JSON null is still a write.
+        await page.evaluate((key) => localStorage.setItem(key, 'null'), key)
+        await assert.rejects(check(0), /Unexpected stored draft/)
+        await page.evaluate((key) => localStorage.removeItem(key), key)
         if (fixture === 'studio') {
           await page.locator('#evening').click()
           await page.locator('input').fill('Practical Color Theory')
@@ -55,6 +59,14 @@ try {
         await page.locator('form input').first().press('Enter')
         assert.deepEqual(await check(2), first)
         await assert.rejects(check(1), /Unexpected form submission count/)
+        // A replacement form may submit again without changing the saved value.
+        await page.evaluate(() => {
+          const replacement = document.createElement('form')
+          replacement.addEventListener('submit', (event) => event.preventDefault())
+          document.querySelector('form').replaceWith(replacement)
+          replacement.requestSubmit()
+        })
+        assert.deepEqual(await check(3), first)
         await page.evaluate((key) => localStorage.removeItem(key), key)
         await assert.rejects(check(0), /Unexpected form submission count/)
       } finally {
