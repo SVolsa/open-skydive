@@ -637,7 +637,7 @@ export class LiveSession {
     const pending = goal.pendingSpeech
     // Without silence, only a separate Continue backed by fresh audio
     // can discard the prefix of an unmarked correction.
-    const separate = goal.revision && pending?.samplesAfterEdit >= BARGE_IN_MIN_SAMPLES &&
+    const separate = goal.revision && !pending?.crossedSilence && pending?.samplesAfterEdit >= BARGE_IN_MIN_SAMPLES &&
       continuation.test(text.trim())
     if (!separate) text = (pending?.text ?? '') + text
     goal.pendingSpeech = null
@@ -662,7 +662,9 @@ export class LiveSession {
       const changed = goal.paused && goal.revision !== revision
       const question = !(changed && goal.revision) && questionKind(text)
       const ended = goal.paused && (continuation.test(text.trim()) || question)
-      goal.pendingSpeech = { text: text.slice(0, 200), ended: pending?.ended || Boolean(ended) }
+      goal.pendingSpeech = {
+        text: text.slice(0, 200), ended: pending?.ended || Boolean(ended), crossedSilence: pending?.crossedSilence,
+      }
       if (changed) goal.pendingSpeech.samplesAfterEdit = 0
     }
     this.#emitState()

@@ -165,8 +165,8 @@ export class LiveGoal {
     const label = target(expected)
     if (!label || label === '[redacted]' || target(entry.goal) !== label) return false
     if (this.#selectionOnly) {
-      const inputs = entry.actions.filter(isLiveInput)
-      if (inputs.length !== 1 || inputs[0].name !== 'click' || inputs[0].messageReview) return false
+      const [click, ...rest] = entry.actions
+      if (click?.name !== 'click' || click.messageReview || rest.some(a => a.name !== 'done')) return false
     }
     if (entry.actions.some((a) => a.name === 'type' && a.text.trim().toLowerCase() !== label))
       return false

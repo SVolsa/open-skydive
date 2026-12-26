@@ -329,6 +329,7 @@ for (const provider of ['Gemini', 'OpenAI']) {
     const type = { name: 'type', text: 'Active' }
     for (const [id, actions] of [
       ['type', [type]], ['mixed', [click, type]], ['key', [{ name: 'key', key: 'enter' }]],
+      ['hover', [{ name: 'move', x: 800, y: 600 }, click]],
       ['send', [{ ...click, messageReview: { recipient: 'Alice', text: 'Hello' } }]],
       ['done', [{ name: 'done', text: 'done' }]],
     ]) {
@@ -728,6 +729,23 @@ test('Gemini does not join an unfinished correction across a new speech onset', 
   live.pushAudio(new Float32Array(1600))
   await commit()
   await socket.deliver({ serverContent: { inputTranscription: { text: 'Continue.', finished: true } } })
+  assert.ok(live.status().paused)
+  await propose('premature', 'Click Active')
+  assert.deepEqual(events, ['proposal original', 'silence'])
+})
+
+test('Gemini remembers a speech boundary through an unmarked middle fragment', async (t) => {
+  const { live, commit, socket, propose, events } = await connect(t, 'Gemini')
+  await propose('original', 'Choose Completed')
+  live.interrupt()
+  await commit()
+  const part = (text, finished) => socket.deliver({ serverContent: { inputTranscription: { text, finished } } })
+  await part('Use Active ', false)
+  live.pushAudio(new Float32Array(1600))
+  await commit()
+  await part('instead. ')
+  live.pushAudio(new Float32Array(1600).fill(0.25))
+  await part('Continue.', true)
   assert.ok(live.status().paused)
   await propose('premature', 'Click Active')
   assert.deepEqual(events, ['proposal original', 'silence'])
