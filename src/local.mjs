@@ -28,7 +28,7 @@ export function shortcut(text) {
   const raw = text.normalize('NFC').trim()
   if (
     /[?？]$/.test(raw) &&
-    !/^(?:(?:could|can|would) you |please |(?:voc[eê] )?(?:pode|poderia) |能不能|可以|能否|请|麻烦|帮我|দয়া করে |অনুগ্রহ করে |कृपया )|(?:please|好吗|可以吗)[?？]$/i.test(
+    !/^(?:(?:could|can|would) you |please |¿?(?:puedes|pod[eé]s|podr[ií]as) |(?:voc[eê] )?(?:pode|poderia) |能不能|可以|能否|请|麻烦|帮我|দয়া করে |অনুগ্রহ করে |कृपया )|(?:please|好吗|可以吗)[?？]$/i.test(
       raw,
     )
   )

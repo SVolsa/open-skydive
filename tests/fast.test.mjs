@@ -232,6 +232,10 @@ test('polite scrolling, find-in-page and tab shortcuts stay on device', async ()
   const { session, actions, plans } = harness()
   const cases = [
     ['could you scroll down please?', 380],
+    ['¿Puedes abrir una nueva pestaña?', 'primary+t'],
+    ['¿Podés seleccionar todo?', 'primary+a'],
+    ['¿Podrías desplazar hacia abajo, por favor?', 380],
+    ['Podrias buscar en la página?', 'primary+f'],
     ['please scroll the page up a bit', -200],
     ['能不能帮我向下滚一点？', 200],
     ['请向下滚动', 380],
@@ -279,6 +283,10 @@ test('polite wording does not swallow conditions, negation, questions, or multip
     'please do not scroll down',
     'please scroll down then undo',
     'scroll down?',
+    '¿Nueva pestaña?',
+    '¿Puedes no abrir una nueva pestaña?',
+    '¿Podés seleccionar todo si hay texto?',
+    '¿Podrías desplazar hacia abajo y luego deshacer?',
     '请向上滚动，先别动',
     '请向下滚动，如果有菜单',
     '查找？',
