@@ -384,7 +384,7 @@ async function deleteWorkflowById(id) {
   }
 }
 
-function renderSlashWorkflowList({ revealSelection = false } = {}) {
+function renderSlashWorkflowList() {
   const listEl = $('wfSlashList')
   const emptyEl = $('wfSlashEmpty')
   const items = matchingSlashWorkflows()
@@ -437,7 +437,9 @@ function renderSlashWorkflowList({ revealSelection = false } = {}) {
     row.append(runBtn, delBtn)
     listEl.append(row)
   })
-  if (revealSelection) listEl.children[wfSlashIndex].scrollIntoView({ block: 'nearest', container: 'nearest' })
+  if (document.activeElement === field) {
+    listEl.children[wfSlashIndex].scrollIntoView({ block: 'nearest', container: 'nearest' })
+  }
   syncDockLayout()
 }
 
@@ -453,7 +455,7 @@ function syncSlashMenuForInput() {
   if (slashTyped || emptyFocused) {
     wfSlashIndex = 0
     setWorkflowPopoverMode('slash')
-    renderSlashWorkflowList({ revealSelection: true })
+    renderSlashWorkflowList()
   } else if (wfPopoverMode === 'slash') {
     closeWorkflowPopover()
   }
@@ -2768,11 +2770,16 @@ document.addEventListener('keydown', (e) => {
 
   if (wfPopoverMode === 'slash') {
     const items = matchingSlashWorkflows()
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) {
+    if (e.key === 'ArrowDown' && items.length) {
       e.preventDefault()
-      const direction = e.key === 'ArrowDown' ? 1 : -1
-      wfSlashIndex = (wfSlashIndex + direction + items.length) % items.length
-      renderSlashWorkflowList({ revealSelection: true })
+      wfSlashIndex = (wfSlashIndex + 1) % items.length
+      renderSlashWorkflowList()
+      return
+    }
+    if (e.key === 'ArrowUp' && items.length) {
+      e.preventDefault()
+      wfSlashIndex = (wfSlashIndex - 1 + items.length) % items.length
+      renderSlashWorkflowList()
       return
     }
     if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && field.value.startsWith('/') && items.length) {

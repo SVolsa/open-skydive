@@ -53,12 +53,17 @@ test('Single-Row Spotlight, / workflow popover, and tab-less 5-item Settings ren
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     await page.addInitScript(() => {
-      let savedWorkflows = Array.from({ length: 12 }, (_, i) => ({
-        id: `wf-${i}`,
-        name: `Plan ${i + 1}`,
-        scope: 'desktop',
-        steps: [{ name: 'click', target: 'Notes' }],
-      }))
+      let savedWorkflows = [
+        {
+          id: 'wf-weekly',
+          name: '整理周报',
+          description: '汇总本周进度',
+          scope: 'desktop',
+          params: [],
+          steps: [{ action: { name: 'click', x: 300, y: 300 } }],
+          updatedAt: '2026-12-30T00:00:00.000Z',
+        },
+      ]
       window.sky = {
         listen: () => () => {},
         audio: () => {},
@@ -113,24 +118,7 @@ test('Single-Row Spotlight, / workflow popover, and tab-less 5-item Settings ren
     // Typing / opens minimal workflow popover
     await page.locator('#prompt').fill('/')
     assert.equal(await page.locator('#wfPopover').isVisible(), true)
-    assert.equal(await page.locator('#wfSlashList .wfSlashRow').count(), 12)
-    // Wrapping and filtering must keep the selection visible without moving focus.
-    for (const [key, name] of [
-      ['ArrowUp', 'Plan 12'],
-      ['ArrowDown', 'Plan 1'],
-      ['ArrowUp', 'Plan 12'],
-      ['P', 'Plan 1'],
-    ]) {
-      await page.keyboard.press(key)
-      const selected = page.locator('#wfSlashList [aria-selected="true"]')
-      assert.equal(await selected.locator('.wfSlashName').innerText(), name)
-      assert.ok(await selected.evaluate((button) => {
-        const list = button.closest('#wfSlashList').getBoundingClientRect()
-        const row = button.getBoundingClientRect()
-        return row.top >= list.top && row.bottom <= list.bottom
-      }), `${name} out of view after ${key}`)
-      assert.equal(await page.evaluate(() => document.activeElement.id), 'prompt')
-    }
+    assert.equal(await page.locator('#wfSlashList .wfSlashRow').count(), 1)
     await page.locator('#prompt').fill('')
 
     // Antigravity-style Local Permissions pill + tight single-line dropdown menu (always / turbo / guide) & zero native title tooltip
@@ -171,4 +159,41 @@ test('Single-Row Spotlight, / workflow popover, and tab-less 5-item Settings ren
     assert.deepEqual(errors, [])
     await page.close()
   }
+
+  await t.test('the / picker keeps keyboard selection in view and opens it on Enter', async () => {
+    const page = await browser.newPage()
+    await page.addInitScript(() => {
+      const workflows = Array.from({ length: 12 }, (_, i) => ({
+        id: `plan-${i + 1}`,
+        name: `Plan ${i + 1}`,
+        steps: [{ name: 'type', text: '{{title}}' }],
+      }))
+      localStorage.setItem('skydive_workflows_v1', JSON.stringify({ version: 1, workflows }))
+    })
+    await page.goto(`${origin}/ui/index.html`)
+    await page.waitForSelector('body[data-ready=yes]')
+    await page.locator('#prompt').fill('/')
+    const selected = page.locator('#wfSlashList .wfSlashRow[data-selected=yes]')
+    for (const [key, name] of [
+      ['ArrowDown', 'Plan 2'],
+      ['ArrowUp', 'Plan 1'],
+      ['ArrowUp', 'Plan 12'],
+      ['ArrowDown', 'Plan 1'],
+      ['ArrowUp', 'Plan 12'],
+    ]) {
+      await page.keyboard.press(key)
+      assert.equal(await selected.locator('.wfSlashName').innerText(), name)
+      const visible = await selected.evaluate((row) => {
+        const list = row.parentElement.getBoundingClientRect()
+        const rect = row.getBoundingClientRect()
+        return rect.top >= list.top && rect.bottom <= list.bottom
+      })
+      assert.ok(visible, `${name} out of view after ${key}`)
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'prompt')
+    }
+    await page.keyboard.press('Enter')
+    await page.locator('#wfParamView').waitFor({ state: 'visible' })
+    assert.equal(await page.locator('#wfParamTitle').innerText(), 'Plan 12')
+    await page.close()
+  })
 })
